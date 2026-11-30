@@ -119,3 +119,27 @@ class invalidTransition(inputError):
         self.message =  msg
     def __str__(self):
         return "Invalid input argument. %s"%(self.message)
+
+
+class TransitionNotEnabledError(ValueError):
+    """A known Petri net transition cannot fire at the given marking."""
+
+    def __init__(self, transition, marking, position=None):
+        self.transition = transition
+        self.marking = marking
+        self.position = position
+        step = "" if position is None else f" at sequence index {position}"
+        super().__init__(f"Transition {transition!r} is not enabled at {marking!r}{step}")
+
+
+class AnalysisLimitError(RuntimeError):
+    """A Petri net exploration exceeded its node budget without a conclusion."""
+
+    def __init__(self, stage, max_nodes):
+        self.stage = stage
+        self.max_nodes = max_nodes
+        super().__init__(f"{stage} exceeded max_nodes={max_nodes}")
+
+
+class UnboundedNetError(ValueError):
+    """A finite exact exploration was requested for a provably unbounded net."""

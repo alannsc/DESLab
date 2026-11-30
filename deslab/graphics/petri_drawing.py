@@ -1,0 +1,208 @@
+"""Build the bipartite DOT representation used by draw for Petri nets."""
+
+import json
+from subprocess import CalledProcessError, PIPE, check_output
+
+import pydot
+
+from deslab.graphics.config import get_draw_mode
+from deslab.graphics.working.dot2tex_deslab import escape_texchars
+from deslab.src.def_const import epsilon
+from deslab.src.exceptions import deslabError
+
+
+try:
+    import wasi_graphviz
+except ImportError:  # Native drawing works without the portable dependency.
+    wasi_graphviz = None
+
+
+def _text(value):
+    return " ".join(str(value).split())
+
+
+def _place_name(place):
+    if isinstance(place, tuple):
+        if len(place) == 2 and place[0] == "state":
+            return _text(place[1])
+        if place == ("initial",):
+            return "initial choice"
+    return _text(place)
+
+
+def _transition_name(transition, index):
+    if isinstance(transition, tuple):
+        if len(transition) == 4 and transition[0] == "edge":
+            return f"t{index + 1}"
+        if len(transition) == 2 and transition[0] == "choose_initial":
+            return f"choose {_text(transition[1])}"
+    return _text(transition)
+
+
+def _tex_text(text):
+    return escape_texchars(text).replace("~", r"\textasciitilde{}")
+
+
+def _label(text, tex):
+    # DOT quoting protects identifiers with quotes or backslashes. The texlbl
+    # replacement is already escaped for TeX and retains LaTeX backslashes.
+    return {"label": json.dumps(text, ensure_ascii=False),
+            "texlbl": '"' + tex.replace('"', r'{\char34}') + '"'}
+
+
+def petri_to_dot(net, marking):
+    """Describe the places, transition identities and declared arcs."""
+    graph = pydot.Dot("petri", graph_type="digraph", rankdir="LR",
+                      ranksep="0.55", nodesep="0.35", charset="UTF-8")
+    graph.set_node_defaults(fontsize="10", fontname="Helvetica", margin="0.09,0.07")
+    graph.set_edge_defaults(fontsize="9", fontname="Helvetica", arrowsize="0.65")
+    place_ids = {p: f"p{i}" for i, p in enumerate(net.places)}
+    transition_ids = {t: f"t{i}" for i, t in enumerate(net.transitions)}
+    transition_names = {t: _transition_name(t, i) for i, t in enumerate(net.transitions)}
+    capacities = dict(net.capacities)
+
+    for i, p in enumerate(net.places):
+        name = _place_name(p)
+        if p in capacities:
+            name += f" (K={capacities[p]})"
+        tex = _tex_text(name)
+        if marking is not None and marking[i]:
+            count = marking[i]
+            tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$" if count <= 4 else str(count)
+            tex = r"\shortstack{" + tex + r"\\[2pt]" + tokens + "}"
+            name += f": {count}"
+        graph.add_node(pydot.Node(place_ids[p], shape="circle", width="0.52",
+                                  **_label(name, tex)))
+
+    for t in net.transitions:
+        name, event = transition_names[t], net.labels[t]
+        tex = _tex_text(name)
+        if event == epsilon:
+            name += " / e"
+            tex += r" / $\varepsilon$"
+        elif event != t:
+            name += f" / {_text(event)}"
+            tex += f" / {_tex_text(_text(event))}"
+        graph.add_node(pydot.Node(transition_ids[t], shape="box", width="0.32",
+                                  height="0.28", **_label(name, tex)))
+
+    for p, t, weight in net.pre:
+        graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t],
+                                  label=str(weight) if weight > 1 else '""'))
+    for t, p, weight in net.post:
+        graph.add_edge(pydot.Edge(transition_ids[t], place_ids[p],
+                                  label=str(weight) if weight > 1 else '""'))
+    for p, t, threshold in net.inhibitors:
+        graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t], arrowhead="odot",
+                                  label=str(threshold) if threshold > 1 else '""'))
+
+    legend = _text(net.name) if net.name else ""
+    if net.priorities:
+        relations = ", ".join(f"{transition_names[a]} > {transition_names[b]}"
+                              for a, b in net.priorities)
+        legend = "   ".join(part for part in (legend, f"Priority: {relations}") if part)
+    if legend:
+        graph.set("labelloc", "t")
+        for attr, value in _label(legend, _tex_text(legend).replace(">", r"$>$")).items():
+            graph.set(attr, value)
+    return graph.to_string()
+
+
+def _layout(source, workspace):
+    if get_draw_mode() == "native":
+        try:
+            output = check_output(["dot", "-Tdot"], input=source.encode("utf-8"),
+                                  cwd=workspace, stderr=PIPE)
+        except FileNotFoundError as error:
+            raise deslabError("Graphviz was not found. Check the native installation on PATH.") from error
+        except CalledProcessError as error:
+            raise deslabError("Graphviz could not lay out the Petri net.") from error
+    else:
+        if wasi_graphviz is None:
+            raise deslabError("Portable drawing requires Python 3.11+ and the DESLab dependencies.")
+        try:
+            output = wasi_graphviz.render(source, format="dot", engine="dot", backend="wasmtime")
+        except wasi_graphviz.WasiGraphvizError as error:
+            raise deslabError("Portable Graphviz could not lay out the Petri net.") from error
+    # DOT ignores escaped physical newlines. Keep them out of the TeX labels.
+    layout = output.decode("utf-8").replace("\\\r\n", "").replace("\\\n", "")
+    graph, = pydot.graph_from_dot_data(layout)
+    return graph
+
+
+def _label_at(position, text):
+    position = position.strip('"')
+    text = text.strip('"')
+    return rf"\node at ({position}) {{{text}}};"
+
+
+def _edge_paths(edge):
+    # Graphviz lists an optional arrow tip before the cubic control points.
+    position = edge.get_pos().strip('"')
+    for spline in position.split(";"):
+        start, *controls = spline.split()
+        tip = None
+        if start.startswith("e,"):
+            tip = start[2:]
+            start, *controls = controls
+
+        path = f"({start})"
+        for first, second, end in zip(controls[::3], controls[1::3], controls[2::3]):
+            path += f" .. controls ({first}) and ({second}) .. ({end})"
+        arrow = ""
+        if tip is not None:
+            arrow = "[-o]" if edge.get_arrowhead() == "odot" else "[->]"
+            path += f" -- ({tip})"
+        yield rf"\draw{arrow} {path};"
+
+    if edge.get_lp():
+        yield _label_at(edge.get_lp(), edge.get_label())
+
+
+def petri_document(net, marking, workspace):
+    """Write Petri-specific TikZ from Graphviz positions and dimensions."""
+    graph = _layout(petri_to_dot(net, marking), workspace)
+    paths = []
+    for edge in graph.get_edges():
+        paths.extend(_edge_paths(edge))
+    for node in graph.get_nodes():
+        if node.get_pos() is None:
+            continue  # Graphviz default attributes are included as pseudo-nodes.
+        position = node.get_pos().strip('"')
+        x, y = map(float, position.split(","))
+        half_width = 36 * float(node.get_width())
+        half_height = 36 * float(node.get_height())
+        if node.get_shape() == "circle":
+            paths.append(rf"\draw ({position}) ellipse ({half_width:.4f} and {half_height:.4f});")
+        else:
+            lower = f"({x - half_width:.4f},{y - half_height:.4f})"
+            upper = f"({x + half_width:.4f},{y + half_height:.4f})"
+            paths.append(rf"\draw {lower} rectangle {upper};")
+        paths.append(_label_at(position, node.get("texlbl") or ""))
+
+    for attributes in graph.get_graph_defaults():
+        if "lp" in attributes and "texlbl" in attributes:
+            paths.append(_label_at(attributes["lp"], attributes["texlbl"]))
+
+    picture = "\n".join(paths)
+    return r"""\documentclass{beamer}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{tikz}
+\usetikzlibrary{arrows}
+\setbeamertemplate{navigation symbols}{}
+\begin{document}
+\begin{frame}[plain]
+\centering\small
+\sbox0{\begin{tikzpicture}[x=1bp,y=1bp,>=latex,line width=.75bp]
+""" + picture + r"""
+\end{tikzpicture}}
+\ifdim\wd0>\textwidth
+  \sbox0{\resizebox{\textwidth}{!}{\usebox0}}
+\fi
+\ifdim\dimexpr\ht0+\dp0\relax>.9\textheight
+  \sbox0{\resizebox*{!}{.9\textheight}{\usebox0}}
+\fi
+\usebox0
+\end{frame}
+\end{document}"""

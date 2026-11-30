@@ -875,8 +875,10 @@ def openviewer(filepdf):
 
 
       
-def draw(*automatavars, save_file=False, output=None, show=True):
-    """Export an automaton PDF, optionally opening it with the system viewer.
+def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
+    """Export an automaton or Petri net PDF, optionally opening the viewer.
+
+    For a single Petri net, ``marking`` overrides its initial marking.
 
     ``output`` selects the PDF destination; by default it is saved in the current
     directory. ``show=False`` supports notebooks, CI and machines without a GUI.
@@ -886,13 +888,24 @@ def draw(*automatavars, save_file=False, output=None, show=True):
     """
     if not automatavars:
         raise deslabError('Pass at least one automaton to draw')
+    # PetriNet imports fsa, which in turn imports graphic from this module.
+    from deslab.src.petri import PetriNet
+
+    petri = isinstance(automatavars[0], PetriNet)
+    if petri and len(automatavars) != 1:
+        raise TypeError('Draw one Petri net at a time')
+    if marking is not None and not petri:
+        raise TypeError('marking is only available when drawing a Petri net')
     # The legacy converter and figure counters are shared; serialize draw calls
     # while isolating every invocation's temporary files and restoring helpers.
     with _draw_lock, tempfile.TemporaryDirectory(prefix='deslab-draw-') as workspace:
         previous_paths = dir_path.copy()
         try:
             setupdir(workspace)
-            pdf_name = _draw_document(automatavars, save_file)
+            if petri:
+                pdf_name = _draw_petri(automatavars[0], marking, save_file)
+            else:
+                pdf_name = _draw_document(automatavars, save_file)
             destination = Path(output) if output is not None else Path.cwd() / pdf_name
             destination = destination.expanduser().resolve()
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -905,6 +918,20 @@ def draw(*automatavars, save_file=False, output=None, show=True):
         finally:
             dir_path.clear()
             dir_path.update(previous_paths)
+
+
+def _draw_petri(net, marking, save_file):
+    from deslab.graphics.petri_drawing import petri_document
+
+    global fig_counter
+    fig_counter = 1
+    marking = net.initial_marking if marking is None else net.marking(marking)
+    document = petri_document(net, marking, dir_path[WORKING])
+    tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
+    tex_file.write_text(document, encoding="utf-8")
+    if save_file:
+        Path("Figure.tex").write_text(document, encoding="utf-8")
+    return tex2pdf(TEXPAGEOUT)
 
 
 def _draw_document(automatavars, save_file):
