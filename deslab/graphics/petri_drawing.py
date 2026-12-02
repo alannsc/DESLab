@@ -43,17 +43,17 @@ def _tex_text(text):
     return escape_texchars(text).replace("~", r"\textasciitilde{}")
 
 
-def _label(text, tex):
+def _label(text, tex, attribute="label"):
     # DOT quoting protects identifiers with quotes or backslashes. The texlbl
     # replacement is already escaped for TeX and retains LaTeX backslashes.
-    return {"label": json.dumps(text, ensure_ascii=False),
+    return {attribute: json.dumps(text, ensure_ascii=False),
             "texlbl": '"' + tex.replace('"', r'{\char34}') + '"'}
 
 
 def petri_to_dot(net, marking):
     """Describe the places, transition identities and declared arcs."""
     graph = pydot.Dot("petri", graph_type="digraph", rankdir="LR",
-                      ranksep="0.55", nodesep="0.35", charset="UTF-8")
+                      ranksep="0.60", nodesep="0.40", charset="UTF-8")
     graph.set_node_defaults(fontsize="10", fontname="Helvetica", margin="0.09,0.07")
     graph.set_edge_defaults(fontsize="9", fontname="Helvetica", arrowsize="0.65")
     place_ids = {p: f"p{i}" for i, p in enumerate(net.places)}
@@ -65,14 +65,20 @@ def petri_to_dot(net, marking):
         name = _place_name(p)
         if p in capacities:
             name += f" (K={capacities[p]})"
-        tex = _tex_text(name)
+        label = ""
+        tokens = ""
+        diameter = 0.44
         if marking is not None and marking[i]:
             count = marking[i]
-            tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$" if count <= 4 else str(count)
-            tex = r"\shortstack{" + tex + r"\\[2pt]" + tokens + "}"
-            name += f": {count}"
-        graph.add_node(pydot.Node(place_ids[p], shape="circle", width="0.52",
-                                  **_label(name, tex)))
+            label = "• " * count if count <= 4 else str(count)
+            tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$" if count <= 4 else label
+            if count > 4:
+                diameter = max(diameter, (6 * len(label) + 8) / 72)
+        graph.add_node(pydot.Node(place_ids[p], shape="circle", fixedsize="true",
+                                  width=diameter, height=diameter,
+                                  label=json.dumps(label, ensure_ascii=False),
+                                  tokens_tex=f'"{tokens}"',
+                                  **_label(name, _tex_text(name), "xlabel")))
 
     for t in net.transitions:
         name, event = transition_names[t], net.labels[t]
@@ -83,8 +89,10 @@ def petri_to_dot(net, marking):
         elif event != t:
             name += f" / {_text(event)}"
             tex += f" / {_tex_text(_text(event))}"
-        graph.add_node(pydot.Node(transition_ids[t], shape="box", width="0.32",
-                                  height="0.28", **_label(name, tex)))
+        graph.add_node(pydot.Node(transition_ids[t], shape="box", width="0.105",
+                                  height="0.44", fixedsize="true", label='""',
+                                  style="filled", fillcolor="black",
+                                  **_label(name, tex, "xlabel")))
 
     for p, t, weight in net.pre:
         graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t],
@@ -174,11 +182,16 @@ def petri_document(net, marking, workspace):
         half_height = 36 * float(node.get_height())
         if node.get_shape() == "circle":
             paths.append(rf"\draw ({position}) ellipse ({half_width:.4f} and {half_height:.4f});")
+            if node.get("tokens_tex") not in (None, '""'):
+                paths.append(_label_at(position, node.get("tokens_tex")))
         else:
             lower = f"({x - half_width:.4f},{y - half_height:.4f})"
             upper = f"({x + half_width:.4f},{y + half_height:.4f})"
-            paths.append(rf"\draw {lower} rectangle {upper};")
-        paths.append(_label_at(position, node.get("texlbl") or ""))
+            paths.append(rf"\fill {lower} rectangle {upper};")
+        # Graphviz places external labels after routing the arcs. Keep the
+        # label outside its symbol even if the layout omits its coordinates.
+        label_position = node.get("xlp") or f"{x:.4f},{y - half_height - 9:.4f}"
+        paths.append(_label_at(label_position, node.get("texlbl") or ""))
 
     for attributes in graph.get_graph_defaults():
         if "lp" in attributes and "texlbl" in attributes:
