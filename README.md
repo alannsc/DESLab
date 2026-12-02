@@ -83,7 +83,7 @@ draw(N, output='N.pdf', show=False)
 
 An arc is a tuple `(source, destination, weight)`. A marking lists token counts in place order. Omit the initial marking to define a structural net. Draw one Petri net per call. Pass `marking=[0, 1]` to `draw` to display a different marking. Transition labels can be supplied separately as `labels=[(transition, event), ...]`. The function `automaton_to_petri(G1)` returns a net with the same generated and marked languages as the finite automaton.
 
-Transitions are shown as solid black vertical bars, with labels outside the symbols. Places are circles, and their tokens are shown inside.
+Transitions are shown as solid black vertical bars, with labels centered below them. Places are circles with labels centered below and tokens inside.
 
 For marked P/T nets, including those with capacities, `coverability_tree()` can represent growth using `OMEGA`. The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities and inhibitor arcs are supplied separately via `capacities`, `priorities` and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when the exploration completes. Exceeding a budget raises `AnalysisLimitError`.
 

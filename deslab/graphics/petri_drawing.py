@@ -63,8 +63,11 @@ def petri_to_dot(net, marking):
 
     for i, p in enumerate(net.places):
         name = _place_name(p)
+        tex = _tex_text(name)
         if p in capacities:
-            name += f" (K={capacities[p]})"
+            capacity = f"(K={capacities[p]})"
+            name += f"\n{capacity}"
+            tex = rf"\shortstack{{{tex}\\{_tex_text(capacity)}}}"
         label = ""
         tokens = ""
         diameter = 0.36
@@ -85,7 +88,7 @@ def petri_to_dot(net, marking):
                                   width=diameter, height=diameter, margin="0",
                                   label=json.dumps(label, ensure_ascii=False),
                                   tokens_tex=f'"{tokens}"',
-                                  **_label(name, _tex_text(name), "xlabel")))
+                                  **_label(name, tex, "xlabel")))
 
     for t in net.transitions:
         name, event = transition_names[t], net.labels[t]
@@ -145,9 +148,11 @@ def _layout(source, workspace):
     return graph
 
 
-def _label_at(position, text):
+def _label_at(position, text, *, below=False):
     position = position.strip('"')
     text = text.strip('"')
+    if below:
+        return rf"\node[below=3pt,inner sep=0pt] at ({position}) {{\strut {text}}};"
     return rf"\node at ({position}) {{{text}}};"
 
 
@@ -195,10 +200,8 @@ def petri_document(net, marking, workspace):
             lower = f"({x - half_width:.4f},{y - half_height:.4f})"
             upper = f"({x + half_width:.4f},{y + half_height:.4f})"
             paths.append(rf"\fill {lower} rectangle {upper};")
-        # Graphviz places external labels after routing the arcs. Keep the
-        # label outside its symbol even if the layout omits its coordinates.
-        label_position = node.get("xlp") or f"{x:.4f},{y - half_height - 9:.4f}"
-        paths.append(_label_at(label_position, node.get("texlbl") or ""))
+        label_position = f"{x:.4f},{y - half_height:.4f}"
+        paths.append(_label_at(label_position, node.get("texlbl") or "", below=True))
 
     for attributes in graph.get_graph_defaults():
         if "lp" in attributes and "texlbl" in attributes:
