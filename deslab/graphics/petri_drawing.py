@@ -1,6 +1,7 @@
 """Build the bipartite DOT representation used by draw for Petri nets."""
 
 import json
+import re
 from subprocess import CalledProcessError, PIPE, check_output
 
 import pydot
@@ -43,6 +44,15 @@ def _tex_text(text):
     return escape_texchars(text).replace("~", r"\textasciitilde{}")
 
 
+def _tex_node_name(name):
+    identifier = re.fullmatch(r"([A-Za-z])(?:_?([0-9]+))?", name)
+    if identifier is None:
+        return rf"\scalebox{{.9}}{{\textit{{{_tex_text(name)}}}}}"
+    letter, index = identifier.groups()
+    subscript = rf"_{{\petriindex{{{index}}}}}" if index else ""
+    return rf"\petriid{{\petriletter{{{letter}}}{subscript}}}"
+
+
 def _label(text, tex, attribute="label"):
     # DOT quoting protects identifiers with quotes or backslashes. The texlbl
     # replacement is already escaped for TeX and retains LaTeX backslashes.
@@ -53,37 +63,40 @@ def _label(text, tex, attribute="label"):
 def petri_to_dot(net, marking):
     """Describe the places, transition identities and declared arcs."""
     graph = pydot.Dot("petri", graph_type="digraph", rankdir="LR",
-                      ranksep="0.60", nodesep="0.40", charset="UTF-8")
-    graph.set_node_defaults(fontsize="10", fontname="Helvetica", margin="0.09,0.07")
-    graph.set_edge_defaults(fontsize="9", fontname="Helvetica", arrowsize="0.65")
+                      nodesep="0.65", charset="UTF-8")
+    graph.set_node_defaults(fontsize="18", fontname="Helvetica", margin="0.09,0.07")
+    graph.set_edge_defaults(fontsize="14", fontname="Helvetica", arrowsize="0.65")
     place_ids = {p: f"p{i}" for i, p in enumerate(net.places)}
     transition_ids = {t: f"t{i}" for i, t in enumerate(net.transitions)}
     transition_names = {t: _transition_name(t, i) for i, t in enumerate(net.transitions)}
     capacities = dict(net.capacities)
+    label_lengths = []
 
     for i, p in enumerate(net.places):
         name = _place_name(p)
-        tex = _tex_text(name)
+        tex = _tex_node_name(name)
+        label_lengths.append(len(name))
         if p in capacities:
             capacity = f"(K={capacities[p]})"
+            label_lengths.append(len(capacity))
             name += f"\n{capacity}"
-            tex = rf"\shortstack{{{tex}\\{_tex_text(capacity)}}}"
+            tex = rf"\shortstack{{{tex}\\\scalebox{{.72}}{{{_tex_text(capacity)}}}}}"
         label = ""
         tokens = ""
-        diameter = 0.36
+        diameter = 30 / 72
         if marking is not None and marking[i]:
             count = marking[i]
             if count == 4:
                 # Two rows fit inside a small place without touching its border.
                 label = "• •\n• •"
-                tokens = r"\shortstack{$\bullet\,\bullet$\\$\bullet\,\bullet$}"
+                tokens = r"\scalebox{.72}{\shortstack{$\bullet\,\bullet$\\$\bullet\,\bullet$}}"
             elif count < 4:
                 # A trailing space keeps a single bullet quoted in laid-out DOT.
                 label = "• " * count
-                tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$"
+                tokens = r"\scalebox{.72}{$" + r"\, ".join([r"\bullet"] * count) + "$}"
             else:
                 label = tokens = str(count)
-                diameter = max(diameter, (6 * len(label) + 8) / 72)
+                diameter = max(diameter, (8 * len(label) + 8) / 72)
         graph.add_node(pydot.Node(place_ids[p], shape="circle", fixedsize="true",
                                   width=diameter, height=diameter, margin="0",
                                   label=json.dumps(label, ensure_ascii=False),
@@ -92,24 +105,36 @@ def petri_to_dot(net, marking):
 
     for t in net.transitions:
         name, event = transition_names[t], net.labels[t]
-        tex = _tex_text(name)
+        tex = _tex_node_name(name)
         if event == epsilon:
             name += " / e"
-            tex += r" / $\varepsilon$"
+            tex = rf"\scalebox{{.80}}{{{tex} / $\varepsilon$}}"
         elif event != t:
             name += f" / {_text(event)}"
-            tex += f" / {_tex_text(_text(event))}"
-        graph.add_node(pydot.Node(transition_ids[t], shape="box", width="0.105",
-                                  height="0.44", fixedsize="true", label='""',
+            tex = rf"\scalebox{{.80}}{{{tex} / {_tex_node_name(_text(event))}}}"
+        label_lengths.append(len(name))
+        graph.add_node(pydot.Node(transition_ids[t], shape="box", width=6 / 72,
+                                  height=30 / 72, fixedsize="true", label='""',
                                   style="filled", fillcolor="black",
                                   **_label(name, tex, "xlabel")))
+
+    # A 42 bp gap gives 60 bp between adjacent place and transition centers.
+    # Allow room for descriptive labels, which are centered across the ranks.
+    inputs = {(p, t) for p, t, _ in net.pre}
+    inhibitors = {(p, t) for p, t, _ in net.inhibitors}
+    outputs = {(p, t) for t, p, _ in net.post}
+    # Reciprocal arcs need extra width to pass beside the place labels.
+    arc_gap = 78 if inputs & outputs else 42
+    graph.set("ranksep", max(arc_gap, 8 * max(label_lengths) - 6) / 72)
 
     for p, t, weight in net.pre:
         graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t],
                                   label=str(weight) if weight > 1 else '""'))
     for t, p, weight in net.post:
+        # Keep a returning arc clear of the open inhibitor circle.
+        ports = {"tailport": "n", "headport": "n"} if (p, t) in inhibitors else {}
         graph.add_edge(pydot.Edge(transition_ids[t], place_ids[p],
-                                  label=str(weight) if weight > 1 else '""'))
+                                  label=str(weight) if weight > 1 else '""', **ports))
     for p, t, threshold in net.inhibitors:
         graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t], arrowhead="odot",
                                   label=str(threshold) if threshold > 1 else '""'))
@@ -152,7 +177,7 @@ def _label_at(position, text, *, below=False):
     position = position.strip('"')
     text = text.strip('"')
     if below:
-        return rf"\node[below=3pt,inner sep=0pt] at ({position}) {{\strut {text}}};"
+        return rf"\node[below=4.42bp,inner sep=0pt,outer sep=0pt,font=\rmfamily\small] at ({position}) {{{text}}};"
     return rf"\node at ({position}) {{{text}}};"
 
 
@@ -171,7 +196,9 @@ def _edge_paths(edge):
             path += f" .. controls ({first}) and ({second}) .. ({end})"
         arrow = ""
         if tip is not None:
-            arrow = "[-o]" if edge.get_arrowhead() == "odot" else "[->]"
+            tip_style = "-o" if edge.get_arrowhead() == "odot" else "->"
+            # Graphviz clips to the shape. Keep the thicker ink at its border.
+            arrow = f"[{tip_style},shorten <=.22bp,shorten >=.27bp]"
             path += f" -- ({tip})"
         yield rf"\draw{arrow} {path};"
 
@@ -199,7 +226,7 @@ def petri_document(net, marking, workspace):
         else:
             lower = f"({x - half_width:.4f},{y - half_height:.4f})"
             upper = f"({x + half_width:.4f},{y + half_height:.4f})"
-            paths.append(rf"\fill {lower} rectangle {upper};")
+            paths.append(rf"\filldraw {lower} rectangle {upper};")
         label_position = f"{x:.4f},{y - half_height:.4f}"
         paths.append(_label_at(label_position, node.get("texlbl") or "", below=True))
 
@@ -208,18 +235,24 @@ def petri_document(net, marking, workspace):
             paths.append(_label_at(attributes["lp"], attributes["texlbl"]))
 
     picture = "\n".join(paths)
+    # In these units a 30 bp Graphviz node becomes the 5 mm symbol used by
+    # the reference. Scale the whole picture to preserve strokes and fonts.
     return r"""\documentclass{beamer}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{tikz}
 \usetikzlibrary{arrows}
+\DeclareMathAlphabet{\petriletter}{OML}{cmm}{m}{it}
+\DeclareMathAlphabet{\petriindex}{OT1}{cmr}{m}{n}
+\newcommand{\petriid}[1]{{\fontsize{10.95}{13}\selectfont $#1$}}
 \setbeamertemplate{navigation symbols}{}
 \begin{document}
 \begin{frame}[plain]
-\centering\small
-\sbox0{\begin{tikzpicture}[x=1bp,y=1bp,>=latex,line width=.75bp]
+\centering
+\fontsize{8}{9}\selectfont
+\sbox0{\scalebox{2.1167}{\begin{tikzpicture}[x=.166667mm,y=.166667mm,>=stealth,line width=.8pt]
 """ + picture + r"""
-\end{tikzpicture}}
+\end{tikzpicture}}}
 \ifdim\wd0>\textwidth
   \sbox0{\resizebox{\textwidth}{!}{\usebox0}}
 \fi
