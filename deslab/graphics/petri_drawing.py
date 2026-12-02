@@ -67,15 +67,22 @@ def petri_to_dot(net, marking):
             name += f" (K={capacities[p]})"
         label = ""
         tokens = ""
-        diameter = 0.44
+        diameter = 0.36
         if marking is not None and marking[i]:
             count = marking[i]
-            label = "• " * count if count <= 4 else str(count)
-            tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$" if count <= 4 else label
-            if count > 4:
+            if count == 4:
+                # Two rows fit inside a small place without touching its border.
+                label = "• •\n• •"
+                tokens = r"\shortstack{$\bullet\,\bullet$\\$\bullet\,\bullet$}"
+            elif count < 4:
+                # A trailing space keeps a single bullet quoted in laid-out DOT.
+                label = "• " * count
+                tokens = r"$" + r"\, ".join([r"\bullet"] * count) + "$"
+            else:
+                label = tokens = str(count)
                 diameter = max(diameter, (6 * len(label) + 8) / 72)
         graph.add_node(pydot.Node(place_ids[p], shape="circle", fixedsize="true",
-                                  width=diameter, height=diameter,
+                                  width=diameter, height=diameter, margin="0",
                                   label=json.dumps(label, ensure_ascii=False),
                                   tokens_tex=f'"{tokens}"',
                                   **_label(name, _tex_text(name), "xlabel")))
