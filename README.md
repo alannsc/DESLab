@@ -1,6 +1,6 @@
 # DESLab
 
-A Python library for discrete event systems modeled as automata, with language operations, supervisory control, diagnosis, and opacity analysis.
+A Python library for discrete event systems modeled as automata or Petri nets, with language operations, supervisory control, diagnosis, and opacity analysis for automata and firing and marking analysis for Petri nets.
 
 ## Installation
 
@@ -61,7 +61,31 @@ Using the same automaton, save a color version without opening the PDF viewer:
 draw(G1, 'figurecolor', output='G1.pdf', show=False)
 ```
 
-`output` sets the PDF destination. By default, `draw()` opens the generated file. Available styles are `figure`, `figurecolor`, and `beamer`. Use `save_file=True` to also save the `Figure.tex` file.
+`output` sets the PDF destination. By default, `draw()` opens the generated file. The automaton styles are `figure`, `figurecolor`, and `beamer`. Use `save_file=True` to also save the `Figure.tex` file.
+
+### Create and draw a Petri net
+
+```python
+from deslab import PetriNet as PN
+from deslab import draw, syms
+
+syms('ready busy start finish')
+P = [ready, busy]
+T = [start, finish]
+pre = [(ready, start, 1), (busy, finish, 1)]
+post = [(start, busy, 1), (finish, ready, 1)]
+N = PN(P, T, pre, post, [1, 0], marked_markings=[[1, 0]])
+
+assert N.fire_sequence([start, finish]) == (1, 0)
+assert N.is_safe() and N.is_live()
+draw(N, output='N.pdf', show=False)
+```
+
+An arc is a tuple `(source, destination, weight)`. A marking lists token counts in place order. Omit the initial marking to define a structural net. Draw one Petri net per call. Pass `marking=[0, 1]` to `draw` to display a different marking. Transition labels can be supplied separately as `labels=[(transition, event), ...]`. The function `automaton_to_petri(G1)` returns a net with the same generated and marked languages as the finite automaton.
+
+Transitions are solid black vertical bars. Standard places are circles with the same outer height as the bars. Solid arrows have a filled, notched head. Labels are centered below the symbols. A single letter with digits, such as \`p1\` or \`t_2\`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
+
+For marked P/T nets, including those with capacities, `coverability_tree()` can represent growth using `OMEGA`. The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities and inhibitor arcs are supplied separately via `capacities`, `priorities` and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when the exploration completes. Exceeding a budget raises `AnalysisLimitError`.
 
 ## Compatibility with older Python versions and the previous setup
 

@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "DESlab"
 dynamic = ["version"]
-description = "Discrete event systems modeled as automata"
+description = "Discrete event systems modeled as automata and Petri nets"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {text = "BSD"}
 authors = [
   {name = "Leonardo Clavijo, Daniel Ramos Garcia, Joao Carlos Basilio, Lilian Kawakami", email = "deslab@ufrj.br"},
 ]
-keywords = ["automata", "discrete event systems", "diagnosis", "supervisory control"]
+keywords = ["automata", "Petri nets", "discrete event systems", "diagnosis", "supervisory control"]
 dependencies = [
   "networkx>=2.8.8",
   "pandas>=2.0.3",

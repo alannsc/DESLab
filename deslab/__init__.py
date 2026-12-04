@@ -70,3 +70,7 @@ from deslab.toolboxes.ti_opacity_verifier import *
 # adding readwrite
 import deslab.readwrite
 from deslab.readwrite.inputoutput import *
+
+from deslab.src.petri import PetriNet, automaton_to_petri
+from deslab.src.exceptions import AnalysisLimitError, TransitionNotEnabledError, UnboundedNetError
+from deslab.src.petri_analysis import OMEGA
