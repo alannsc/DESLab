@@ -1,15 +1,22 @@
-"""Build the bipartite DOT representation used by draw for Petri nets."""
+"""Draw bipartite Petri nets and adapt their marking structures for draw."""
 
 import json
 import re
 from subprocess import CalledProcessError, PIPE, check_output
+from unicodedata import normalize
 
 import pydot
 
-from deslab.graphics.config import get_draw_mode
+from deslab.graphics.config import FIGURE_STYLE, NATIVE_DRAW_MODE, get_draw_mode
+from deslab.graphics.drawing import MAX_AUTOMATON_DRAW_STATES, draw
 from deslab.graphics.working.dot2tex_deslab import escape_texchars
+from deslab.src.automatadefs import fsa
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import deslabError
+from deslab.src.petri_analysis import OMEGA
+from deslab.src.petri_constants import (
+    AUTOMATON_EDGE, AUTOMATON_STATE, INITIAL_CHOICE_PLACE, INITIAL_CHOICE_TRANSITION,
+)
 
 
 try:
@@ -18,46 +25,102 @@ except ImportError:  # Native drawing works without the portable dependency.
     wasi_graphviz = None
 
 
-def _text(value):
+def _normalize_text(value):
     return " ".join(str(value).split())
 
 
-def _place_name(place):
+def _format_place_name(place):
     if isinstance(place, tuple):
-        if len(place) == 2 and place[0] == "state":
-            return _text(place[1])
-        if place == ("initial",):
+        if len(place) == 2 and place[0] == AUTOMATON_STATE:
+            return _normalize_text(place[1])
+        if place == INITIAL_CHOICE_PLACE:
             return "initial choice"
-    return _text(place)
+    return _normalize_text(place)
 
 
-def _transition_name(transition, index):
+def _format_transition_name(transition, index):
     if isinstance(transition, tuple):
-        if len(transition) == 4 and transition[0] == "edge":
+        if len(transition) == 4 and transition[0] == AUTOMATON_EDGE:
             return f"t{index + 1}"
-        if len(transition) == 2 and transition[0] == "choose_initial":
-            return f"choose {_text(transition[1])}"
-    return _text(transition)
+        if len(transition) == 2 and transition[0] == INITIAL_CHOICE_TRANSITION:
+            return f"choose {_normalize_text(transition[1])}"
+    return _normalize_text(transition)
 
 
-def _tex_text(text):
+def _escape_tex_text(text):
     return escape_texchars(text).replace("~", r"\textasciitilde{}")
 
 
-def _tex_node_name(name):
+def _format_tex_node_name(name):
     identifier = re.fullmatch(r"([A-Za-z])(?:_?([0-9]+))?", name)
     if identifier is None:
-        return rf"\scalebox{{.9}}{{\textit{{{_tex_text(name)}}}}}"
+        return rf"\scalebox{{.9}}{{\textit{{{_escape_tex_text(name)}}}}}"
     letter, index = identifier.groups()
     subscript = rf"_{{\petriindex{{{index}}}}}" if index else ""
     return rf"\petriid{{\petriletter{{{letter}}}{subscript}}}"
 
 
-def _label(text, tex, attribute="label"):
+def _make_dot_label(text, tex, attribute="label"):
     # DOT quoting protects identifiers with quotes or backslashes. The texlbl
     # replacement is already escaped for TeX and retains LaTeX backslashes.
     return {attribute: json.dumps(text, ensure_ascii=False),
             "texlbl": '"' + tex.replace('"', r'{\char34}') + '"'}
+
+
+def _format_marking_edge_label(name):
+    # TeX accents survive the legacy renderer's conversion to TikZ in both modes.
+    accents = {"\u0300": r"\`", "\u0301": r"\'", "\u0302": r"\^", "\u0303": r"\~",
+               "\u0304": r"\=", "\u0306": r"\u", "\u0307": r"\.",
+               "\u030a": r"\r", "\u030b": r"\H", "\u030c": r"\v", "\u0327": r"\c",
+               "\u0328": r"\k"}
+    parts = []
+    for char in normalize("NFC", name):
+        if char in "ÄËÏÖÜŸäëïöüÿ":
+            glyph = {"Ÿ": 152, "ÿ": 184}.get(char, ord(char))  # T1 slots
+            parts.append(rf"\symbol{{{glyph}}}")
+            continue
+        base, *marks = normalize("NFD", char)
+        if marks and base.isascii() and all(mark in accents for mark in marks):
+            for mark in marks:
+                base = f"{accents[mark]}{{{base}}}"
+            parts.append(base)
+        else:
+            parts.append(_escape_tex_text(char).replace('"', r'{\char34}').replace(':', r'{\char58}')
+                         .replace(r'$\backslash$', r'\textbackslash{}'))
+    return r"\text{" + "".join(parts) + "}"
+
+
+def draw_marking_structure(net, graph, name, *, output, show):
+    """Render an exploration as an fsa using transition and occurrence identities."""
+    if len(graph) > MAX_AUTOMATON_DRAW_STATES:
+        raise ValueError(f"{name} has {len(graph)} nodes; draw supports at most "
+                         f"{MAX_AUTOMATON_DRAW_STATES} states")
+    is_tree = "root" in graph.graph
+    root = graph.graph["root"] if is_tree else net.initial_marking
+    states = {node: f"s{index}" for index, node in enumerate(graph)}
+    acceptance = net.acceptance_markings or ()
+    marked, table = [], []
+    for node, attributes in graph.nodes(data=True):
+        marking = attributes["marking"] if is_tree else node
+        values = ", ".join(r"\omega" if n == OMEGA else str(n) for n in marking)
+        duplicate = "^{*}" if "duplicate_of" in attributes else ""
+        table.append((states[node], f"({values}){duplicate}"))
+        if marking in acceptance:
+            marked.append(states[node])
+
+    transitions = {t: f"f{index}" for index, t in enumerate(net.transitions)}
+    edges = [(states[source], transitions[edge["transition"]], states[target])
+             for source, target, edge in graph.edges(data=True)]
+    events = {event for _, event, _ in edges}
+    for index, transition in enumerate(net.transitions):
+        event = transitions[transition]
+        if event in events:
+            table.append((event, _format_marking_edge_label(_format_transition_name(transition, index))))
+
+    # A declared but unused event keeps an isolated root representable in fsa.
+    automaton = fsa(list(states.values()), sorted(events) or ["unused"], edges,
+                    [states[root]], marked, table=table, name=name)
+    return draw(automaton, FIGURE_STYLE, output=output, show=show)
 
 
 def petri_to_dot(net, marking):
@@ -68,19 +131,19 @@ def petri_to_dot(net, marking):
     graph.set_edge_defaults(fontsize="14", fontname="Helvetica", arrowsize="0.65")
     place_ids = {p: f"p{i}" for i, p in enumerate(net.places)}
     transition_ids = {t: f"t{i}" for i, t in enumerate(net.transitions)}
-    transition_names = {t: _transition_name(t, i) for i, t in enumerate(net.transitions)}
+    transition_names = {t: _format_transition_name(t, i) for i, t in enumerate(net.transitions)}
     capacities = dict(net.capacities)
     label_lengths = []
 
     for i, p in enumerate(net.places):
-        name = _place_name(p)
-        tex = _tex_node_name(name)
+        name = _format_place_name(p)
+        tex = _format_tex_node_name(name)
         label_lengths.append(len(name))
         if p in capacities:
             capacity = f"(K={capacities[p]})"
             label_lengths.append(len(capacity))
             name += f"\n{capacity}"
-            tex = rf"\shortstack{{{tex}\\\scalebox{{.72}}{{{_tex_text(capacity)}}}}}"
+            tex = rf"\shortstack{{{tex}\\\scalebox{{.72}}{{{_escape_tex_text(capacity)}}}}}"
         label = ""
         tokens = ""
         diameter = 30 / 72
@@ -101,22 +164,22 @@ def petri_to_dot(net, marking):
                                   width=diameter, height=diameter, margin="0",
                                   label=json.dumps(label, ensure_ascii=False),
                                   tokens_tex=f'"{tokens}"',
-                                  **_label(name, tex, "xlabel")))
+                                  **_make_dot_label(name, tex, "xlabel")))
 
     for t in net.transitions:
-        name, event = transition_names[t], net.labels[t]
-        tex = _tex_node_name(name)
+        name, event = transition_names[t], net.transition_labels[t]
+        tex = _format_tex_node_name(name)
         if event == epsilon:
             name += " / e"
             tex = rf"\scalebox{{.80}}{{{tex} / $\varepsilon$}}"
         elif event != t:
-            name += f" / {_text(event)}"
-            tex = rf"\scalebox{{.80}}{{{tex} / {_tex_node_name(_text(event))}}}"
+            name += f" / {_normalize_text(event)}"
+            tex = rf"\scalebox{{.80}}{{{tex} / {_format_tex_node_name(_normalize_text(event))}}}"
         label_lengths.append(len(name))
         graph.add_node(pydot.Node(transition_ids[t], shape="box", width=6 / 72,
                                   height=30 / 72, fixedsize="true", label='""',
                                   style="filled", fillcolor="black",
-                                  **_label(name, tex, "xlabel")))
+                                  **_make_dot_label(name, tex, "xlabel")))
 
     # A 42 bp gap gives 60 bp between adjacent place and transition centers.
     # Allow room for descriptive labels, which are centered across the ranks.
@@ -139,20 +202,20 @@ def petri_to_dot(net, marking):
         graph.add_edge(pydot.Edge(place_ids[p], transition_ids[t], arrowhead="odot",
                                   label=str(threshold) if threshold > 1 else '""'))
 
-    legend = _text(net.name) if net.name else ""
+    legend = _normalize_text(net.name) if net.name else ""
     if net.priorities:
         relations = ", ".join(f"{transition_names[a]} > {transition_names[b]}"
                               for a, b in net.priorities)
         legend = "   ".join(part for part in (legend, f"Priority: {relations}") if part)
     if legend:
         graph.set("labelloc", "t")
-        for attr, value in _label(legend, _tex_text(legend).replace(">", r"$>$")).items():
+        for attr, value in _make_dot_label(legend, _escape_tex_text(legend).replace(">", r"$>$")).items():
             graph.set(attr, value)
     return graph.to_string()
 
 
-def _layout(source, workspace):
-    if get_draw_mode() == "native":
+def _lay_out_petri_graph(source, workspace):
+    if get_draw_mode() == NATIVE_DRAW_MODE:
         try:
             output = check_output(["dot", "-Tdot"], input=source.encode("utf-8"),
                                   cwd=workspace, stderr=PIPE)
@@ -173,7 +236,7 @@ def _layout(source, workspace):
     return graph
 
 
-def _label_at(position, text, *, below=False):
+def _place_tex_label(position, text, *, below=False):
     position = position.strip('"')
     text = text.strip('"')
     if below:
@@ -181,8 +244,9 @@ def _label_at(position, text, *, below=False):
     return rf"\node at ({position}) {{{text}}};"
 
 
-def _edge_paths(edge):
+def _render_edge_paths(edge):
     # Graphviz lists an optional arrow tip before the cubic control points.
+    paths = []
     position = edge.get_pos().strip('"')
     for spline in position.split(";"):
         start, *controls = spline.split()
@@ -200,18 +264,19 @@ def _edge_paths(edge):
             # Graphviz clips to the shape. Keep the thicker ink at its border.
             arrow = f"[{tip_style},shorten <=.22bp,shorten >=.27bp]"
             path += f" -- ({tip})"
-        yield rf"\draw{arrow} {path};"
+        paths.append(rf"\draw{arrow} {path};")
 
     if edge.get_lp():
-        yield _label_at(edge.get_lp(), edge.get_label())
+        paths.append(_place_tex_label(edge.get_lp(), edge.get_label()))
+    return paths
 
 
 def petri_document(net, marking, workspace):
     """Write Petri-specific TikZ from Graphviz positions and dimensions."""
-    graph = _layout(petri_to_dot(net, marking), workspace)
+    graph = _lay_out_petri_graph(petri_to_dot(net, marking), workspace)
     paths = []
     for edge in graph.get_edges():
-        paths.extend(_edge_paths(edge))
+        paths.extend(_render_edge_paths(edge))
     for node in graph.get_nodes():
         if node.get_pos() is None:
             continue  # Graphviz default attributes are included as pseudo-nodes.
@@ -222,17 +287,17 @@ def petri_document(net, marking, workspace):
         if node.get_shape() == "circle":
             paths.append(rf"\draw ({position}) ellipse ({half_width:.4f} and {half_height:.4f});")
             if node.get("tokens_tex") not in (None, '""'):
-                paths.append(_label_at(position, node.get("tokens_tex")))
+                paths.append(_place_tex_label(position, node.get("tokens_tex")))
         else:
             lower = f"({x - half_width:.4f},{y - half_height:.4f})"
             upper = f"({x + half_width:.4f},{y + half_height:.4f})"
             paths.append(rf"\filldraw {lower} rectangle {upper};")
         label_position = f"{x:.4f},{y - half_height:.4f}"
-        paths.append(_label_at(label_position, node.get("texlbl") or "", below=True))
+        paths.append(_place_tex_label(label_position, node.get("texlbl") or "", below=True))
 
     for attributes in graph.get_graph_defaults():
         if "lp" in attributes and "texlbl" in attributes:
-            paths.append(_label_at(attributes["lp"], attributes["texlbl"]))
+            paths.append(_place_tex_label(attributes["lp"], attributes["texlbl"]))
 
     picture = "\n".join(paths)
     # In these units a 30 bp Graphviz node becomes the 5 mm symbol used by

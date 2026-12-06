@@ -69,23 +69,50 @@ draw(G1, 'figurecolor', output='G1.pdf', show=False)
 from deslab import PetriNet as PN
 from deslab import draw, syms
 
-syms('ready busy start finish')
+syms('ready busy start finish started finished')
 P = [ready, busy]
 T = [start, finish]
 pre = [(ready, start, 1), (busy, finish, 1)]
 post = [(start, busy, 1), (finish, ready, 1)]
-N = PN(P, T, pre, post, [1, 0], marked_markings=[[1, 0]])
+N = PN(P, T, pre, post, [1, 0],
+       transition_labels=[(start, started), (finish, finished)],
+       event_alphabet=[started, finished], acceptance_markings=[[1, 0]])
 
-assert N.fire_sequence([start, finish]) == (1, 0)
+assert N.fire(start) == (0, 1)
+assert N.fire_by_sequence([start, finish]) == (1, 0)
+assert N.fire_by_vector([1, 1], check_executability=True) == (1, 0)
+assert N.get_neighbors(start) == ((ready,), (busy,))
+assert N.get_observed_word([start, finish]) == (started, finished)
 assert N.is_safe() and N.is_live()
 draw(N, output='N.pdf', show=False)
 ```
 
-An arc is a tuple `(source, destination, weight)`. A marking lists token counts in place order. Omit the initial marking to define a structural net. Draw one Petri net per call. Pass `marking=[0, 1]` to `draw` to display a different marking. Transition labels can be supplied separately as `labels=[(transition, event), ...]`. The function `automaton_to_petri(G1)` returns a net with the same generated and marked languages as the finite automaton.
+An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. `normalize_marking()` validates token counts and returns a tuple. `get_enabled_transitions()` lists the transitions that can fire at M.
 
-Transitions are solid black vertical bars. Standard places are circles with the same outer height as the bars. Solid arrows have a filled, notched head. Labels are centered below the symbols. A single letter with digits, such as \`p1\` or \`t_2\`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
+`fire()`, `fire_by_sequence()`, and `fire_by_vector()` start from M₀ by default. Pass `marking` to choose another starting marking M. A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
-For marked P/T nets, including those with capacities, `coverability_tree()` can represent growth using `OMEGA`. The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities and inhibitor arcs are supplied separately via `capacities`, `priorities` and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when the exploration completes. Exceeding a budget raises `AnalysisLimitError`.
+The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` reports each shared input place and its outgoing transitions. `get_effective_conflicts()` checks their joint token demand at a marking. `get_real_conflicts(hypothesis=1)` checks joint demand within each group sharing a visible label. With `hypothesis=2`, it checks for enabled transitions in a group with the same label, including the silent label.
+
+`transition_labels` defines the labeling function ℓ, which assigns each transition a visible event in `event_alphabet` (Σ) or the silent label `epsilon` (ε). `get_observed_word()` projects a transition sequence onto its visible events. `is_lambda_free()` checks whether every transition has a visible label. `acceptance_markings` defines the acceptance set Xₘ, the markings in which a run accepts the word it produced. `G1.to_petri_net()` converts the finite automaton to a Petri net with the same generated and marked languages.
+
+Draw one Petri net per `draw()` call. Pass `marking=[0, 1]` to show a different marking. Transitions are solid black vertical bars and standard places are circles of the same outer height. Solid arrows have filled, notched heads. Labels are centered below the symbols. A single letter with digits, such as `p1` or `t_2`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
+
+For nets with place capacities, `net.build_net_with_complementary_places()` returns a P/T net and a dictionary mapping each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
+
+`net.build_net_without_priorities_or_inhibitors()` returns the underlying P/T net with the same markings, labels, and alphabet. Removing either variant can enable additional firings. A net without priorities or inhibitor arcs is returned as is.
+
+### Draw reachable and covering markings
+
+```python
+N.draw_reachability_graph(output='N-reachability-graph.pdf', show=False)
+N.draw_reachability_tree(output='N-reachability-tree.pdf', show=False)
+N.draw_coverability_tree(output='N-coverability-tree.pdf', show=False)
+N.draw_coverability_graph(output='N-coverability-graph.pdf', show=False)
+```
+
+The reachability graph has one node per reachable marking. The trees retain separate occurrences and mark repeated leaves with an asterisk. For a marked P/T net, including one with capacities, `build_coverability_tree()` can use `OMEGA` to represent a token count that can grow without bound. The coverability graph merges nodes with equal marking vectors. It coincides with the reachability graph for bounded P/T nets. Use `build_reachability_graph()`, `build_reachability_tree()`, or `build_coverability_tree()` to inspect the corresponding structures in Python.
+
+The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities, and inhibitor arcs are supplied separately via `capacities`, `priorities`, and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when exploration completes. Exceeding the exploration budget raises `AnalysisLimitError`. PDF export for these structures supports up to 100 nodes.
 
 ## Compatibility with older Python versions and the previous setup
 

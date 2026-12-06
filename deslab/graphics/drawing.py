@@ -17,6 +17,9 @@ from pathlib import Path
 import shutil
 import tempfile
 from deslab.graphics.config import (
+    DEFAULT_DRAW_MODE as _DEFAULT_DRAW_MODE,
+    FIGURE_STYLE as _FIGURE_STYLE,
+    NATIVE_DRAW_MODE as _NATIVE_DRAW_MODE,
     _render_lock, get_draw_mode, use_native_draw, use_default_draw,
 )
 from deslab.graphics.portable_tex import compile_pdf as _compile_portable_pdf
@@ -39,6 +42,7 @@ TEXPAGEOUT          =  'TexOutput.tex'
 WORKING             =  'working'
 OUTPUT              =  'output'
 TEXFILES            =  'texfiles'
+MAX_AUTOMATON_DRAW_STATES = 100
 patternDim =re.compile(r'\\node \(\w\d+\) at \((?P<coordX>\d+\.?\d*)pt,(?P<coordY>\d+\.?\d*)pt\)')
 dir_path = {WORKING:'', OUTPUT:'',TEXFILES:''}
 _draw_lock = _render_lock
@@ -441,7 +445,7 @@ EMPTY_AUTOMATON = r"""\tikzset{every initial by arrow/.style=
 
 COLOR_TEMPLATE = ''
 PREAMBLE_DIC = {'beamer': BEAMER_TEMPLATE,
-                'figure': FIGURE_TEMPLATE,
+                _FIGURE_STYLE: FIGURE_TEMPLATE,
                 'figurecolor': FIGURE_TEMPLATE}
 
 global fig_counter, window_counter 
@@ -705,7 +709,7 @@ def automaton2tikfig(automaton):
     fileObj.write(auto_dotfile)
     fileObj.close()
     adjust_label_dot(file)
-    if get_draw_mode() == 'native':
+    if get_draw_mode() == _NATIVE_DRAW_MODE:
         command = [program, '-Txdot', file]
         try:
             xdot = check_output(command, cwd=dir_path[WORKING], stderr=subprocess.PIPE)
@@ -736,7 +740,7 @@ def tex2pdf(tex_filename) :
     global window_counter
     window_counter += 1    
     pdf_outputname = 'Figure-'+str(window_counter)+str(fig_counter)
-    if get_draw_mode() == 'default':
+    if get_draw_mode() == _DEFAULT_DRAW_MODE:
         _compile_portable_pdf(Path(dir_path[WORKING]) / tex_filename,
                               Path(dir_path[OUTPUT]) / (pdf_outputname + '.pdf'))
         return pdf_outputname + '.pdf'
@@ -817,7 +821,7 @@ line width =0.075pt}}
         figure_texcode = init_tex + tikz_code + '\\end{tikzpicture}} \n \\end{center} \n \\end{frame}'
         
         
-    elif style == 'figure':
+    elif style == _FIGURE_STYLE:
         size = determine_size(tikz_code, nodes)
         init_tex = r"""        
 \tikzset{unobs_edge arrow/.style={->, >=deslab, dash pattern=on 0.1pt off 0.15pt, draw = %s,
@@ -925,7 +929,7 @@ def _draw_petri(net, marking, save_file):
 
     global fig_counter
     fig_counter = 1
-    marking = net.initial_marking if marking is None else net.marking(marking)
+    marking = net.initial_marking if marking is None else net.normalize_marking(marking)
     document = petri_document(net, marking, dir_path[WORKING])
     tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
     tex_file.write_text(document, encoding="utf-8")
@@ -969,7 +973,7 @@ def _draw_document(automatavars, save_file):
     # we generate the latex code for every automata passed to draw function 
     for automaton in AutomataList: 
         #in the case of a large automata we avoid rendering
-        if len(automaton.X)>100:
+        if len(automaton.X) > MAX_AUTOMATON_DRAW_STATES:
             print("Automaton ",automaton.name," : Current version of DESlab supports drawings up to 100 states.\n Try the method tmx of the automaton or the function save to get the transition matrix of the automaton.")
             #continue
         else:

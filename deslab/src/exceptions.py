@@ -128,8 +128,9 @@ class TransitionNotEnabledError(ValueError):
         self.transition = transition
         self.marking = marking
         self.position = position
-        step = "" if position is None else f" at sequence index {position}"
-        super().__init__(f"Transition {transition!r} is not enabled at {marking!r}{step}")
+        field = "t" if position is None else f"sequence[{position}]"
+        super().__init__(f"{field} expected an enabled transition at marking {marking!r}, "
+                         f"got disabled transition {transition!r}")
 
 
 class AnalysisLimitError(RuntimeError):
