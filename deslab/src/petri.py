@@ -2,7 +2,7 @@
 
 from collections import Counter
 from types import MappingProxyType
-from typing import Hashable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence, Tuple, Union
 
 import networkx as nx
 
@@ -12,6 +12,7 @@ from deslab.src import validation
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import TransitionNotEnabledError, UnboundedNetError
 from deslab.src.petri_constants import AnalysisStage, ArcKind, NodeKind
+from deslab.src.symbols import Symbol
 
 
 class PetriNet:
@@ -19,10 +20,10 @@ class PetriNet:
 
     Parameters
     ----------
-    places : list or tuple of place identifiers
-        The place set P. Declare at least one place and use distinct identifiers.
+    places : list or tuple of place symbols
+        The place set P. Declare at least one place and use distinct symbols.
         The declaration order defines the coordinates of a marking M.
-    transitions : list or tuple of transition identifiers
+    transitions : list or tuple of transition symbols
         The transition set T, disjoint from P. Its declaration order defines
         the coordinates of a firing count vector v.
     pre : list or tuple of input arcs
@@ -37,8 +38,8 @@ class PetriNet:
     transition_labels : list or tuple of ``(transition, event)`` entries, optional
         The labeling function ℓ assigns a visible event in Σ or the silent
         label ε to each transition. Use ``epsilon`` for ε. A missing entry
-        defaults to the transition identifier.
-    event_alphabet : list or tuple of event labels, optional
+        defaults to the transition symbol.
+    event_alphabet : list or tuple of event symbols, optional
         The visible alphabet Σ. It must include every visible transition label.
         The default lists the visible labels in first-occurrence order.
     acceptance_markings : list or tuple of markings, optional
@@ -50,16 +51,20 @@ class PetriNet:
     capacities : list or tuple of ``(place, capacity)`` entries, optional
         Each capacity is a positive integer bound on tokens at the place.
     priorities : list or tuple of ``(higher, lower)`` entries, optional
-        The higher and lower transition identifiers form an acyclic
+        The higher and lower transition symbols form an acyclic
         relation. An enabled higher-priority transition suppresses lower ones.
     inhibitors : list or tuple of ``(place, transition, threshold)`` entries, optional
         The transition requires fewer tokens at the place than the positive
         integer threshold.
+    drawing_labels : mapping or list of ``(symbol, label)`` entries, optional
+        LaTeX labels for declared places and transitions, in math mode without
+        dollar delimiters. Omitted symbols use the default drawing labels.
 
     Raises
     ------
     TypeError
-        An argument has an incompatible type, such as a boolean token count.
+        An argument has an incompatible type, such as a non-string symbol or
+        a boolean token count.
     ValueError
         The model is invalid. The error identifies the offending argument or
         entry where applicable, such as ``pre[0][0]`` for a wrong arc origin.
@@ -67,33 +72,35 @@ class PetriNet:
     Notes
     -----
     The constructor accepts lists and tuples, including for individual entries.
-    Use identifiers such as strings, integers or tuples of identifiers.
+    Places, transitions and events use string names such as those declared by
+    ``syms``. The type annotations use ``Symbol`` as an alias for ``str``.
     Supplying a variant requires an initial marking. At most one variant may
     have entries.
     """
 
     def __init__(
         self,
-        places: Sequence[Hashable],
-        transitions: Sequence[Hashable],
-        pre: Sequence[Sequence[Hashable]],
-        post: Sequence[Sequence[Hashable]],
+        places: Sequence[Symbol],
+        transitions: Sequence[Symbol],
+        pre: Sequence[Tuple[Symbol, Symbol, int]],
+        post: Sequence[Tuple[Symbol, Symbol, int]],
         initial_marking: Optional[Sequence[int]] = None,
         *,
-        transition_labels: Optional[Sequence[Sequence[Hashable]]] = None,
-        event_alphabet: Optional[Sequence[Hashable]] = None,
+        transition_labels: Optional[Sequence[Tuple[Symbol, Symbol]]] = None,
+        event_alphabet: Optional[Sequence[Symbol]] = None,
         acceptance_markings: Optional[Sequence[Sequence[int]]] = None,
         name: Optional[str] = None,
-        capacities: Optional[Sequence[Sequence[Hashable]]] = None,
-        priorities: Optional[Sequence[Sequence[Hashable]]] = None,
-        inhibitors: Optional[Sequence[Sequence[Hashable]]] = None,
+        capacities: Optional[Sequence[Tuple[Symbol, int]]] = None,
+        priorities: Optional[Sequence[Tuple[Symbol, Symbol]]] = None,
+        inhibitors: Optional[Sequence[Tuple[Symbol, Symbol, int]]] = None,
+        drawing_labels: Optional[Union[Mapping[Symbol, str], Sequence[Tuple[Symbol, str]]]] = None,
     ) -> None:
         """Initialize a net from places, transitions, arcs and optional markings.
 
         See the ``PetriNet`` class documentation for the input formats.
         """
-        self._places = validation.ensure_unique_identifiers(places, "places")
-        self._transitions = validation.ensure_unique_identifiers(transitions, "transitions")
+        self._places = validation.ensure_unique_symbols(places, "places")
+        self._transitions = validation.ensure_unique_symbols(transitions, "transitions")
         if not self._places:
             raise ValueError("places expected at least one place, got an empty sequence")
         self._place_index = {p: i for i, p in enumerate(self._places)}
@@ -101,7 +108,7 @@ class PetriNet:
         for index, transition in enumerate(self.transitions):
             if transition in self._place_index:
                 place_index = self._place_index[transition]
-                raise ValueError(f"transitions[{index}] expected an identifier distinct from "
+                raise ValueError(f"transitions[{index}] expected a symbol distinct from "
                                  f"places[{place_index}], got {transition!r} in both")
 
         self._build_arc_indexes(pre, post)
@@ -126,6 +133,7 @@ class PetriNet:
             raise ValueError(f"Expected at most one nonempty variant, got {', '.join(configured)}")
 
         self._configure_labels(transition_labels, event_alphabet)
+        self._drawing_labels = self._build_drawing_labels(drawing_labels)
 
         validation.ensure_type(name, (str, type(None)), "name", "a string or None")
         self._name = name
@@ -145,12 +153,12 @@ class PetriNet:
 
     @property
     def places(self):
-        """Place set P as a tuple of place identifiers in declaration order."""
+        """Place set P as a tuple of place symbols in declaration order."""
         return self._places
 
     @property
     def transitions(self):
-        """Transition set T as a tuple of transition identifiers in declaration order."""
+        """Transition set T as a tuple of transition symbols in declaration order."""
         return self._transitions
 
     @property
@@ -177,6 +185,11 @@ class PetriNet:
     def event_alphabet(self):
         """Visible alphabet Σ as a tuple of event labels, excluding the silent label ε."""
         return self._alphabet
+
+    @property
+    def drawing_labels(self) -> Mapping[Symbol, str]:
+        """Read-only mapping from place or transition symbols to LaTeX drawing labels."""
+        return self._drawing_labels
 
     @property
     def acceptance_markings(self):
@@ -209,76 +222,82 @@ class PetriNet:
 
     # Structure and neighborhoods
 
-    def get_input_neighbors(self, x):
+    def get_input_neighbors(self, x: Symbol):
         """Return the sources of ordinary arcs entering a node.
 
         Parameters
         ----------
-        x : place or transition identifier
-            A declared place or transition identifier.
+        x : Symbol
+            A declared place or transition symbol.
 
         Returns
         -------
-        tuple of place or transition identifiers
+        tuple of place or transition symbols
             Input transitions of a place or input places of a transition, in
             declaration order. An isolated node has an empty tuple.
 
         Raises
         ------
+        TypeError
+            The node symbol is not a string.
         KeyError
-            The identifier does not belong to the net.
+            The symbol does not belong to the net.
         """
-        validation.ensure_identifier(x, "x")
+        validation.ensure_symbol(x, "x")
         if x in self._place_index:
             return self._producers[x]
         if x in self._transition_index:
             return tuple(self._inputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
-    def get_output_neighbors(self, x):
+    def get_output_neighbors(self, x: Symbol):
         """Return the destinations of ordinary arcs leaving a node.
 
         Parameters
         ----------
-        x : place or transition identifier
-            A declared place or transition identifier.
+        x : Symbol
+            A declared place or transition symbol.
 
         Returns
         -------
-        tuple of place or transition identifiers
+        tuple of place or transition symbols
             Output transitions of a place or output places of a transition, in
             declaration order. An isolated node has an empty tuple.
 
         Raises
         ------
+        TypeError
+            The node symbol is not a string.
         KeyError
-            The identifier does not belong to the net.
+            The symbol does not belong to the net.
         """
-        validation.ensure_identifier(x, "x")
+        validation.ensure_symbol(x, "x")
         if x in self._place_index:
             return tuple(self._consumers[x])
         if x in self._transition_index:
             return tuple(self._outputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
-    def get_neighbors(self, x):
+    def get_neighbors(self, x: Symbol):
         """Return the incoming and outgoing neighbors along ordinary arcs.
 
         Parameters
         ----------
-        x : place or transition identifier
-            A declared place or transition identifier.
+        x : Symbol
+            A declared place or transition symbol.
 
         Returns
         -------
         (input_neighbors, output_neighbors)
-            Each side is a tuple of identifiers in declaration order. A place
+            Each side is a tuple of symbols in declaration order. A place
             has transition neighbors, and a transition has place neighbors.
 
         Raises
         ------
+        TypeError
+            The node symbol is not a string.
         KeyError
-            The identifier does not belong to the net.
+            The symbol does not belong to the net.
         """
         return self.get_input_neighbors(x), self.get_output_neighbors(x)
 
@@ -373,12 +392,12 @@ class PetriNet:
         """
         return self._normalize_marking(values, "marking")
 
-    def is_enabled(self, t, marking=None):
+    def is_enabled(self, t: Symbol, marking=None):
         """Check whether a transition can fire at a marking.
 
         Parameters
         ----------
-        t : transition identifier
+        t : Symbol
             The transition to test at M.
         marking : sequence of int, optional
             Marking M as token counts in place order. Defaults to M₀.
@@ -390,8 +409,10 @@ class PetriNet:
 
         Raises
         ------
+        TypeError
+            The transition symbol is not a string, or the marking has a wrong type.
         KeyError
-            The transition identifier is unknown.
+            The transition symbol is unknown.
         ValueError
             A required marking is missing or the marking is invalid.
         """
@@ -408,7 +429,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of transition identifiers
+        tuple of transition symbols
             Transitions enabled at M, in declaration order.
 
         Raises
@@ -418,12 +439,12 @@ class PetriNet:
         """
         return self._find_enabled_transitions(self._get_starting_marking(marking))
 
-    def fire(self, t, marking=None):
+    def fire(self, t: Symbol, marking=None):
         """Fire a transition and return the resulting marking.
 
         Parameters
         ----------
-        t : transition identifier
+        t : Symbol
             The transition to fire from M.
         marking : sequence of int, optional
             Starting marking M as token counts in place order. Defaults to M₀.
@@ -435,8 +456,10 @@ class PetriNet:
 
         Raises
         ------
+        TypeError
+            The transition symbol is not a string, or the marking has a wrong type.
         KeyError
-            The transition identifier is unknown.
+            The transition symbol is unknown.
         ValueError
             A required marking is missing or the marking is invalid.
         TransitionNotEnabledError
@@ -452,14 +475,13 @@ class PetriNet:
             raise TransitionNotEnabledError(t, marking)
         return self._compute_successor(t, marking)
 
-    def fire_by_sequence(self, sequence, marking=None):
+    def fire_by_sequence(self, sequence: Iterable[Symbol], marking=None):
         """Fire transitions in the supplied order.
 
         Parameters
         ----------
-        sequence : iterable of transition identifiers
-            Transition identifiers, such as a list or a generator. Strings and
-            bytes are invalid as the sequence itself.
+        sequence : iterable of Symbol
+            A list, tuple or other iterable of transition symbols.
         marking : sequence of int, optional
             Starting marking M as token counts in place order. Defaults to M₀.
 
@@ -471,6 +493,9 @@ class PetriNet:
 
         Raises
         ------
+        TypeError
+            The sequence is a single string or bytes, is not iterable, or
+            contains a value other than a transition symbol.
         KeyError
             A step names an unknown transition.
         ValueError
@@ -534,13 +559,13 @@ class PetriNet:
             raise ValueError(f"v={counts!r} has no executable firing sequence from marking {marking!r}")
         return target
 
-    def get_observed_word(self, sequence):
-        """Map transition identities to their visible events in sequence order.
+    def get_observed_word(self, sequence: Iterable[Symbol]):
+        """Map transition symbols to their visible events in sequence order.
 
         Parameters
         ----------
-        sequence : iterable of transition identifiers
-            Transition identifiers. Use ``fire_by_sequence`` to check executability.
+        sequence : iterable of Symbol
+            Transition symbols. Use ``fire_by_sequence`` to check executability.
 
         Returns
         -------
@@ -550,6 +575,9 @@ class PetriNet:
 
         Raises
         ------
+        TypeError
+            The sequence is a single string or bytes, is not iterable, or
+            contains a value other than a transition symbol.
         KeyError
             A step names an unknown transition.
         """
@@ -659,8 +687,8 @@ class PetriNet:
             come first, followed by complementary places in capacity declaration
             order. A net without variants is returned as is.
         complementary_places : dict
-            Maps each place with a capacity to its complementary place identifier.
-            Each identifier ends in ``_free``, with a numeric suffix when needed
+            Maps each place with a capacity to its complementary place symbol.
+            Each symbol ends in ``_free``, with a numeric suffix when needed
             for uniqueness among places and transitions.
 
         Raises
@@ -678,17 +706,17 @@ class PetriNet:
         initial = self._get_starting_marking(
             operation=PetriNet.build_net_with_complementary_places.__name__
         )
-        used_identifiers = set(self.places) | set(self.transitions)
+        used_symbols = set(self.places) | set(self.transitions)
         complementary_places = {}
         for p, _ in self.capacities:
-            base = f"{p!s}_free"
-            identifier = base
+            base = f"{p}_free"
+            symbol = base
             suffix = 2
-            while identifier in used_identifiers:
-                identifier = f"{base}_{suffix}"
+            while symbol in used_symbols:
+                symbol = f"{base}_{suffix}"
                 suffix += 1
-            complementary_places[p] = identifier
-            used_identifiers.add(identifier)
+            complementary_places[p] = symbol
+            used_symbols.add(symbol)
 
         pre, post = list(self.pre), list(self.post)
         for t in self.transitions:
@@ -712,7 +740,7 @@ class PetriNet:
                        pre, post, extend_marking(initial),
                        transition_labels=list(self.transition_labels.items()),
                        event_alphabet=self.event_alphabet, acceptance_markings=acceptance_markings,
-                       name=self.name)
+                       name=self.name, drawing_labels=self.drawing_labels)
         return net, complementary_places
 
     def build_net_without_priorities_or_inhibitors(self):
@@ -722,7 +750,7 @@ class PetriNet:
         -------
         net : PetriNet
             The underlying net with the same places, transitions, ordinary arcs,
-            initial marking, name, labels, alphabet, and acceptance set.
+            initial marking, name, event labels, alphabet, acceptance set, and drawing labels.
             If there are no priorities or inhibitor arcs, return this net as is,
             including any place capacities.
 
@@ -741,7 +769,7 @@ class PetriNet:
         return PetriNet(self.places, self.transitions, self.pre, self.post, self.initial_marking,
                         transition_labels=list(self.transition_labels.items()),
                         event_alphabet=self.event_alphabet, acceptance_markings=acceptance_markings,
-                        name=self.name)
+                        name=self.name, drawing_labels=self.drawing_labels)
 
     def build_reachability_graph(self, *, max_nodes=None):
         """Build the finite graph of reachable markings from the initial marking.
@@ -974,7 +1002,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of transition identifiers
+        tuple of transition symbols
             Transitions that can fire in some execution from M₀, in declaration order.
 
         Raises
@@ -1182,7 +1210,7 @@ class PetriNet:
         Returns
         -------
         dict mapping transitions to liveness levels
-            Transition identifiers mapped to levels 0 (dead) through 4 (live).
+            Transition symbols mapped to levels 0 (dead) through 4 (live).
 
         Raises
         ------
@@ -1363,13 +1391,13 @@ class PetriNet:
     # Internal helpers
 
     def _validate_member(self, value, field, kind: NodeKind):
-        validation.ensure_identifier(value, field)
+        validation.ensure_symbol(value, field)
         if kind is NodeKind.PLACE:
             declared, alternate, alternate_kind = self._place_index, self._transition_index, NodeKind.TRANSITION
         else:
             declared, alternate, alternate_kind = self._transition_index, self._place_index, NodeKind.PLACE
         if value not in declared:
-            actual_kind = alternate_kind.value if value in alternate else "unknown identifier"
+            actual_kind = alternate_kind.value if value in alternate else "unknown symbol"
             raise ValueError(f"{field} expected a declared {kind.value}, got {actual_kind} {value!r}")
 
     def _validate_arcs(self, values, kind: ArcKind):
@@ -1473,7 +1501,7 @@ class PetriNet:
             location = f"transition_labels[{index}]"
             t, event = validation.ensure_entry(entry, location, ("transition", "event"))
             self._validate_member(t, f"{location}[0] (transition)", NodeKind.TRANSITION)
-            validation.ensure_identifier(event, f"{location}[1] (event for {t!r})")
+            event = validation.ensure_symbol(event, f"{location}[1] (event for {t!r})")
             if t in locations:
                 raise ValueError(f"{location}[0] expected a unique label assignment, got "
                                  f"{t!r} already declared at {locations[t]}[0]")
@@ -1491,7 +1519,7 @@ class PetriNet:
             self._alphabet = tuple(visible_events)
             return
 
-        self._alphabet = validation.ensure_unique_identifiers(event_alphabet, "event_alphabet")
+        self._alphabet = validation.ensure_unique_symbols(event_alphabet, "event_alphabet")
         if epsilon in self._alphabet:
             index = self._alphabet.index(epsilon)
             raise ValueError(f"event_alphabet[{index}] expected a visible event, "
@@ -1503,6 +1531,28 @@ class PetriNet:
                             else f"transitions[{self._transition_index[t]}] (default event)")
                 raise ValueError(f"{location} expected an event declared in event_alphabet, "
                                  f"got {event!r}")
+
+    def _build_drawing_labels(self, drawing_labels):
+        labels = {}
+        if drawing_labels is None:
+            return MappingProxyType(labels)
+        if isinstance(drawing_labels, Mapping):
+            entries = drawing_labels.items()
+        else:
+            validation.ensure_type(drawing_labels, (list, tuple), "drawing_labels",
+                                   "a mapping or a list or tuple of pairs")
+            entries = drawing_labels
+        for index, entry in enumerate(entries):
+            location = f"drawing_labels[{index}]"
+            symbol, label = validation.ensure_entry(entry, location, ("symbol", "label"))
+            symbol = validation.ensure_symbol(symbol, f"{location}[0]")
+            if symbol not in self._place_index and symbol not in self._transition_index:
+                raise ValueError(f"{location}[0] expected a declared place or transition, got {symbol!r}")
+            if symbol in labels:
+                raise ValueError(f"{location}[0] has a duplicate drawing label for {symbol!r}")
+            validation.ensure_type(label, str, f"{location}[1] (label for {symbol!r})", "a LaTeX string")
+            labels[symbol] = label
+        return MappingProxyType(labels)
 
     def _normalize_marking(self, values, field):
         marking = validation.ensure_counts(values, self.places, field, NodeKind.PLACE.value)
@@ -1570,9 +1620,9 @@ class PetriNet:
             yield transition, self._compute_successor(transition, marking)
 
     def _check_transition(self, t, field):
-        validation.ensure_identifier(t, field)
+        validation.ensure_symbol(t, field)
         if t not in self._transition_index:
-            actual = NodeKind.PLACE.value if t in self._place_index else "unknown identifier"
+            actual = NodeKind.PLACE.value if t in self._place_index else "unknown symbol"
             raise KeyError(f"{field} expected a declared transition, got {actual} {t!r}")
 
     def _can_execute_vector(self, marking, counts):

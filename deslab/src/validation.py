@@ -1,6 +1,7 @@
 """Reusable checks for typed and indexed model inputs."""
 
 from numbers import Integral
+from typing import Tuple
 
 
 def ensure_type(value, types, field, expected):
@@ -17,29 +18,25 @@ def ensure_integer(value, field, *, minimum=None, expected="an integer"):
     return int(value)
 
 
-def ensure_identifier(value, field):
-    """Require a hashable identifier distinct from None."""
-    if value is None:
-        raise ValueError(f"{field} expected a hashable identifier distinct from None, got None")
-    try:
-        hash(value)
-    except TypeError as error:
-        raise TypeError(f"{field} must be hashable, got {value!r}") from error
+def ensure_symbol(value, field) -> str:
+    """Require a textual DESLab symbol, as produced by syms."""
+    if not isinstance(value, str):
+        raise TypeError(f"{field} expected a DESLab Symbol (str), got {value!r}")
+    return value
 
 
-def ensure_unique_identifiers(values, field):
-    """Copy identifiers in declaration order and report both positions of duplicates."""
+def ensure_unique_symbols(values, field) -> Tuple[str, ...]:
+    """Copy symbols in declaration order and report both positions of duplicates."""
     ensure_type(values, (list, tuple), field, "a list or tuple")
-    result = tuple(values)
-    seen = {}
-    for index, value in enumerate(result):
+    positions = {}
+    for index, value in enumerate(values):
         location = f"{field}[{index}]"
-        ensure_identifier(value, location)
-        if value in seen:
-            raise ValueError(f"{location} expected a unique identifier, got {value!r} "
-                             f"already declared at {field}[{seen[value]}]")
-        seen[value] = index
-    return result
+        symbol = ensure_symbol(value, location)
+        if symbol in positions:
+            raise ValueError(f"{location} expected a unique symbol, got {value!r} "
+                             f"already declared at {field}[{positions[symbol]}]")
+        positions[symbol] = index
+    return tuple(positions)
 
 
 def ensure_entry(entry, location, fields):

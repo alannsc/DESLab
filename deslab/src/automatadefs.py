@@ -6,7 +6,7 @@
 from deslab.src.exceptions import *
 import  networkx as nx
 import copy
-from deslab.src import petri_constants as _petri_constants
+from deslab.src import validation as _validation
 from deslab.src.def_const import *
 from deslab.graphics.drawing import graphic
 
@@ -563,12 +563,17 @@ class fsa:
 
         Raises
         ------
+        TypeError
+            An event in Sigma is not a textual DESLab symbol.
         ValueError
             The automaton is empty or refers to undeclared states or events.
 
         Notes
         -----
         The conversion preserves nondeterministic choices and silent arcs.
+        Places keep their state names, using distinct text names for composite
+        states. Arcs get distinct transition symbols such as ``t1`` and ``t2``.
+        State drawing labels in the automaton table are copied to their places.
         Each marked state in ``Xm`` contributes a marking to Xₘ with one token
         in the place for that state.
         """
@@ -580,17 +585,39 @@ class fsa:
 
         states = tuple(self.X)
         state_set = set(states)
-        initials, marked, alphabet = set(self.X0), set(self.Xm), set(self.Sigma)
+        initials, marked = set(self.X0), set(self.Xm)
         if not initials or not initials <= state_set or not marked <= state_set:
             raise ValueError("Automaton initial and marked states must belong to its state set")
+        alphabet = _validation.ensure_unique_symbols(tuple(self.Sigma), "Sigma")
+        events = set(alphabet)
 
-        place = {q: (_petri_constants.AUTOMATON_STATE, q) for q in states}
-        places = list(place.values())
+        # Reserve existing state names before naming composite states and auxiliary nodes.
+        place = {q: q for q in states if isinstance(q, str)}
+        used_symbols = {q for q in place}
+
+        def reserve_symbol(base):
+            symbol = base
+            suffix = 2
+            while symbol in used_symbols:
+                symbol = f"{base}_{suffix}"
+                suffix += 1
+            used_symbols.add(symbol)
+            return symbol
+
+        for q in states:
+            if q not in place:
+                place[q] = reserve_symbol(str(q))
+        places = [place[q] for q in states]
         transitions, pre, post, labels = [], [], [], []
+        number = 1
         for q, a, r in self.transitions():
-            if q not in state_set or r not in state_set or a not in alphabet:
+            if q not in state_set or r not in state_set or a not in events:
                 raise ValueError(f"Automaton arc outside its states or alphabet: {(q, a, r)!r}")
-            t = (_petri_constants.AUTOMATON_EDGE, q, a, r)
+            while f"t{number}" in used_symbols:
+                number += 1
+            t = f"t{number}"
+            used_symbols.add(t)
+            number += 1
             transitions.append(t)
             pre.append((place[q], t, 1))
             post.append((t, place[r], 1))
@@ -599,11 +626,11 @@ class fsa:
         if len(initials) == 1:
             initial_place = place[next(iter(initials))]
         else:
-            initial_place = _petri_constants.INITIAL_CHOICE_PLACE
+            initial_place = reserve_symbol("initial choice")
             places.append(initial_place)
             for q in states:
                 if q in initials:
-                    t = (_petri_constants.INITIAL_CHOICE_TRANSITION, q)
+                    t = reserve_symbol(f"choose {place[q]}")
                     transitions.append(t)
                     pre.append((initial_place, t, 1))
                     post.append((t, place[q], 1))
@@ -612,9 +639,10 @@ class fsa:
         return PetriNet(
             places, transitions, pre, post,
             [int(p == initial_place) for p in places],
-            transition_labels=labels, event_alphabet=[a for a in self.Sigma if a != epsilon],
+            transition_labels=labels, event_alphabet=[a for a in alphabet if a != epsilon],
             acceptance_markings=[[int(p == place[q]) for p in places] for q in states if q in marked],
             name=None if self.name is None else str(self.name),
+            drawing_labels={place[q]: self.symDict[q] for q in states if q in self.symDict},
         )
 
     def renamevents(self,mapping):

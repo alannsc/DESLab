@@ -14,9 +14,6 @@ from deslab.src.automatadefs import fsa
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import deslabError
 from deslab.src.petri_analysis import OMEGA
-from deslab.src.petri_constants import (
-    AUTOMATON_EDGE, AUTOMATON_STATE, INITIAL_CHOICE_PLACE, INITIAL_CHOICE_TRANSITION,
-)
 
 
 try:
@@ -27,24 +24,6 @@ except ImportError:  # Native drawing works without the portable dependency.
 
 def _normalize_text(value):
     return " ".join(str(value).split())
-
-
-def _format_place_name(place):
-    if isinstance(place, tuple):
-        if len(place) == 2 and place[0] == AUTOMATON_STATE:
-            return _normalize_text(place[1])
-        if place == INITIAL_CHOICE_PLACE:
-            return "initial choice"
-    return _normalize_text(place)
-
-
-def _format_transition_name(transition, index):
-    if isinstance(transition, tuple):
-        if len(transition) == 4 and transition[0] == AUTOMATON_EDGE:
-            return f"t{index + 1}"
-        if len(transition) == 2 and transition[0] == INITIAL_CHOICE_TRANSITION:
-            return f"choose {_normalize_text(transition[1])}"
-    return _normalize_text(transition)
 
 
 def _escape_tex_text(text):
@@ -58,6 +37,14 @@ def _format_tex_node_name(name):
     letter, index = identifier.groups()
     subscript = rf"_{{\petriindex{{{index}}}}}" if index else ""
     return rf"\petriid{{\petriletter{{{letter}}}{subscript}}}"
+
+
+def _get_node_label(symbol, drawing_labels):
+    if symbol in drawing_labels:
+        label = drawing_labels[symbol]
+        return _normalize_text(label), rf"\petriid{{{label}}}"
+    name = _normalize_text(symbol)
+    return name, _format_tex_node_name(name)
 
 
 def _make_dot_label(text, tex, attribute="label"):
@@ -112,10 +99,12 @@ def draw_marking_structure(net, graph, name, *, output, show):
     edges = [(states[source], transitions[edge["transition"]], states[target])
              for source, target, edge in graph.edges(data=True)]
     events = {event for _, event, _ in edges}
-    for index, transition in enumerate(net.transitions):
-        event = transitions[transition]
+    for transition, event in transitions.items():
         if event in events:
-            table.append((event, _format_marking_edge_label(_format_transition_name(transition, index))))
+            label = net.drawing_labels.get(transition)
+            if label is None:
+                label = _format_marking_edge_label(_normalize_text(transition))
+            table.append((event, label))
 
     # A declared but unused event keeps an isolated root representable in fsa.
     automaton = fsa(list(states.values()), sorted(events) or ["unused"], edges,
@@ -131,13 +120,12 @@ def petri_to_dot(net, marking):
     graph.set_edge_defaults(fontsize="14", fontname="Helvetica", arrowsize="0.65")
     place_ids = {p: f"p{i}" for i, p in enumerate(net.places)}
     transition_ids = {t: f"t{i}" for i, t in enumerate(net.transitions)}
-    transition_names = {t: _format_transition_name(t, i) for i, t in enumerate(net.transitions)}
+    transition_drawing_labels = {t: _get_node_label(t, net.drawing_labels) for t in net.transitions}
     capacities = dict(net.capacities)
     label_lengths = []
 
     for i, p in enumerate(net.places):
-        name = _format_place_name(p)
-        tex = _format_tex_node_name(name)
+        name, tex = _get_node_label(p, net.drawing_labels)
         label_lengths.append(len(name))
         if p in capacities:
             capacity = f"(K={capacities[p]})"
@@ -167,8 +155,8 @@ def petri_to_dot(net, marking):
                                   **_make_dot_label(name, tex, "xlabel")))
 
     for t in net.transitions:
-        name, event = transition_names[t], net.transition_labels[t]
-        tex = _format_tex_node_name(name)
+        name, tex = transition_drawing_labels[t]
+        event = net.transition_labels[t]
         if event == epsilon:
             name += " / e"
             tex = rf"\scalebox{{.80}}{{{tex} / $\varepsilon$}}"
@@ -203,13 +191,19 @@ def petri_to_dot(net, marking):
                                   label=str(threshold) if threshold > 1 else '""'))
 
     legend = _normalize_text(net.name) if net.name else ""
+    legend_tex = _escape_tex_text(legend).replace(">", r"$>$")
     if net.priorities:
-        relations = ", ".join(f"{transition_names[a]} > {transition_names[b]}"
+        legend_labels = {t: tex if t in net.drawing_labels else _escape_tex_text(name).replace(">", r"$>$")
+                         for t, (name, tex) in transition_drawing_labels.items()}
+        relations = ", ".join(f"{transition_drawing_labels[a][0]} > {transition_drawing_labels[b][0]}"
                               for a, b in net.priorities)
+        relations_tex = ", ".join(f"{legend_labels[a]} $>$ {legend_labels[b]}"
+                                  for a, b in net.priorities)
         legend = "   ".join(part for part in (legend, f"Priority: {relations}") if part)
+        legend_tex = "   ".join(part for part in (legend_tex, f"Priority: {relations_tex}") if part)
     if legend:
         graph.set("labelloc", "t")
-        for attr, value in _make_dot_label(legend, _escape_tex_text(legend).replace(">", r"$>$")).items():
+        for attr, value in _make_dot_label(legend, legend_tex).items():
             graph.set(attr, value)
     return graph.to_string()
 

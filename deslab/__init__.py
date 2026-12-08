@@ -74,3 +74,4 @@ from deslab.readwrite.inputoutput import *
 from deslab.src.petri import PetriNet
 from deslab.src.exceptions import AnalysisLimitError, TransitionNotEnabledError, UnboundedNetError
 from deslab.src.petri_analysis import OMEGA
+from deslab.src.symbols import Symbol
