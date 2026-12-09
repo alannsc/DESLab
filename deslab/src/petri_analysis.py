@@ -43,96 +43,108 @@ def build_coverability_tree(
     stop_on_omega: bool = False,
 ) -> nx.DiGraph:
     """Build the Karp–Miller tree of a marked net, detecting repeats on each branch."""
-    initial = cast(Marking, net.initial_marking)
-    tree: nx.DiGraph = nx.DiGraph(root=0)
-    tree.add_node(0, marking=initial)
-    pending = deque([0])
-    while pending:
-        parent = pending.popleft()
-        marking = tree.nodes[parent]["marking"]
-        ancestors = _get_branch_ancestors(tree, parent)
+    root_id = 0
+    tree: nx.DiGraph = nx.DiGraph(root=root_id)
+    tree.add_node(root_id, marking=net.initial_marking)
+    pending_ids = deque([root_id])
+    while pending_ids:
+        parent_id = pending_ids.popleft()
+        marking: CoveringMarking = tree.nodes[parent_id]["marking"]
+        branch_ancestors = _get_branch_ancestors(tree, parent_id)
 
-        tree.nodes[parent]["terminal"] = True
+        tree.nodes[parent_id]["terminal"] = True
         for transition, raw_successor in iter_firings(marking):
-            tree.nodes[parent]["terminal"] = False
-            _check_budget(tree, max_nodes, AnalysisStage.COVERABILITY_TREE)
+            _check_node_budget(len(tree), max_nodes, AnalysisStage.COVERABILITY_TREE)
+            tree.nodes[parent_id]["terminal"] = False
 
-            accelerated = _accelerate_marking(raw_successor, (ancestor for _, ancestor in ancestors))
-            if stop_on_omega and OMEGA in accelerated:
+            accelerated_marking = _accelerate_marking(
+                raw_successor, (ancestor_marking for _, ancestor_marking in branch_ancestors)
+            )
+            if stop_on_omega and OMEGA in accelerated_marking:
                 raise UnboundedNetError("Karp–Miller found an unbounded place")
 
-            child = len(tree)
-            tree.add_node(child, marking=accelerated)
-            tree.add_edge(parent, child, transition=transition, label=net.transition_labels[transition])
-            duplicate = next((node for node, ancestor in ancestors if ancestor == accelerated), None)
-            if duplicate is None:
-                pending.append(child)
+            child_id = len(tree)
+            tree.add_node(child_id, marking=accelerated_marking)
+            tree.add_edge(parent_id, child_id, transition=transition, label=net.transition_labels[transition])
+            matching_ancestor_id = next(
+                (ancestor_id for ancestor_id, ancestor_marking in branch_ancestors
+                 if ancestor_marking == accelerated_marking),
+                None,
+            )
+            if matching_ancestor_id is None:
+                pending_ids.append(child_id)
             else:
-                tree.nodes[child]["duplicate_of"] = duplicate
+                tree.nodes[child_id]["duplicate_of"] = matching_ancestor_id
     return tree
 
 
-def build_reachability_structure(
+def build_reachability_graph(
+    net: _ExplorationNet,
+    iter_firings: Callable[[Marking], Iterable[Tuple[Symbol, Marking]]],
+    max_nodes: Optional[int],
+) -> nx.MultiDiGraph:
+    """Discover reachable markings in breadth-first order and keep each firing edge."""
+    initial_marking = cast(Marking, net.initial_marking)
+    graph: nx.MultiDiGraph = nx.MultiDiGraph()
+    graph.add_node(initial_marking)
+    pending_markings = deque([initial_marking])
+    while pending_markings:
+        marking = pending_markings.popleft()
+        for transition, successor_marking in iter_firings(marking):
+            if successor_marking not in graph:
+                _check_node_budget(len(graph), max_nodes, AnalysisStage.REACHABILITY_GRAPH)
+                graph.add_node(successor_marking)
+                pending_markings.append(successor_marking)
+            graph.add_edge(
+                marking, successor_marking, key=transition,
+                transition=transition, label=net.transition_labels[transition],
+            )
+    return graph
+
+
+def build_reachability_tree(
     net: _ExplorationNet,
     iter_firings: Callable[[Marking], Iterable[Tuple[Symbol, Marking]]],
     max_nodes: Optional[int],
     *,
     stage: AnalysisStage,
 ) -> nx.DiGraph:
-    """Enumerate concrete markings of a marked net, expanding each distinct marking once."""
-    initial = cast(Marking, net.initial_marking)
-    is_tree = stage is not AnalysisStage.REACHABILITY_GRAPH
-    graph: nx.DiGraph
-    root: Union[int, Marking]
-    if is_tree:
-        graph = nx.DiGraph(root=0)
-        root = 0
-        graph.add_node(root, marking=initial)
-    else:
-        graph = nx.MultiDiGraph()
-        root = initial
-        graph.add_node(root)
-
-    first_node_by_marking = {initial: root}
-    pending = deque([(root, initial)])
-    while pending:
-        parent, marking = pending.popleft()
-        if is_tree:
-            graph.nodes[parent]["terminal"] = True
-        for transition, successor in iter_firings(marking):
-            is_first_occurrence = successor not in first_node_by_marking
-            if is_tree or is_first_occurrence:
-                _check_budget(graph, max_nodes, stage)
-
-            child: Union[int, Marking]
-            if is_tree:
-                graph.nodes[parent]["terminal"] = False
-                child = len(graph)
-                attributes: Dict[str, Union[int, Marking]] = {"marking": successor}
-                if not is_first_occurrence:
-                    attributes["duplicate_of"] = first_node_by_marking[successor]
-                graph.add_node(child, **attributes)
-                graph.add_edge(parent, child, transition=transition, label=net.transition_labels[transition])
+    """Record each arrival in breadth-first order and expand only the first per marking."""
+    initial_marking = cast(Marking, net.initial_marking)
+    root_id = 0
+    tree: nx.DiGraph = nx.DiGraph(root=root_id)
+    tree.add_node(root_id, marking=initial_marking)
+    first_occurrence_id_by_marking = {initial_marking: root_id}
+    pending_ids = deque([root_id])
+    while pending_ids:
+        parent_id = pending_ids.popleft()
+        marking: Marking = tree.nodes[parent_id]["marking"]
+        tree.nodes[parent_id]["terminal"] = True
+        for transition, successor_marking in iter_firings(marking):
+            _check_node_budget(len(tree), max_nodes, stage)
+            tree.nodes[parent_id]["terminal"] = False
+            child_id = len(tree)
+            tree.add_node(child_id, marking=successor_marking)
+            tree.add_edge(parent_id, child_id, transition=transition, label=net.transition_labels[transition])
+            first_occurrence_id = first_occurrence_id_by_marking.get(successor_marking)
+            if first_occurrence_id is None:
+                first_occurrence_id_by_marking[successor_marking] = child_id
+                pending_ids.append(child_id)
             else:
-                child = successor
-                graph.add_edge(parent, child, key=transition, transition=transition,
-                               label=net.transition_labels[transition])
-
-            if is_first_occurrence:
-                first_node_by_marking[successor] = child
-                pending.append((child, successor))
-    return graph
+                tree.nodes[child_id]["duplicate_of"] = first_occurrence_id
+    return tree
 
 
 def build_coverability_graph(tree: nx.DiGraph) -> nx.MultiDiGraph:
     """Merge equal marking vectors and keep all transition identities."""
     graph: nx.MultiDiGraph = nx.MultiDiGraph(**tree.graph)
     del graph.graph["root"]
-    marking_by_node = nx.get_node_attributes(tree, "marking")
-    graph.add_nodes_from(marking_by_node.values())
-    for source, target, edge_attributes in tree.edges(data=True):
-        transition = edge_attributes["transition"]
-        graph.add_edge(marking_by_node[source], marking_by_node[target], key=transition, **edge_attributes)
+    marking_by_occurrence_id = nx.get_node_attributes(tree, "marking")
+    graph.add_nodes_from(marking_by_occurrence_id.values())
+    for source_id, target_id, edge_attributes in tree.edges(data=True):
+        source_marking = marking_by_occurrence_id[source_id]
+        target_marking = marking_by_occurrence_id[target_id]
+        graph.add_edge(source_marking, target_marking, key=edge_attributes["transition"], **edge_attributes)
     return graph
 
 
@@ -212,20 +224,20 @@ def calculate_conservative_components(
     return tuple(components)
 
 
-def _check_budget(graph: nx.DiGraph, limit: Optional[int], stage: AnalysisStage) -> None:
-    if limit is not None and len(graph) >= limit:
-        raise AnalysisLimitError(stage.value, limit)
+def _check_node_budget(node_count: int, max_nodes: Optional[int], stage: AnalysisStage) -> None:
+    if max_nodes is not None and node_count >= max_nodes:
+        raise AnalysisLimitError(stage.value, max_nodes)
 
 
 def _get_branch_ancestors(
-    tree: nx.DiGraph, parent: int
+    tree: nx.DiGraph, parent_id: int
 ) -> List[Tuple[int, CoveringMarking]]:
-    """Return (node, marking) pairs from the parent back to the root."""
+    """Return (occurrence ID, marking) pairs from the parent back to the root."""
     ancestors = []
-    node: Optional[int] = parent
-    while node is not None:
-        ancestors.append((node, tree.nodes[node]["marking"]))
-        node = next(tree.predecessors(node), None)
+    ancestor_id: Optional[int] = parent_id
+    while ancestor_id is not None:
+        ancestors.append((ancestor_id, tree.nodes[ancestor_id]["marking"]))
+        ancestor_id = next(tree.predecessors(ancestor_id), None)
     return ancestors
 
 
@@ -233,12 +245,14 @@ def _accelerate_marking(
     raw_successor: CoveringMarking, ancestor_markings: Iterable[CoveringMarking]
 ) -> CoveringMarking:
     growing_place_indices: Set[int] = set()
-    for ancestor in ancestor_markings:
-        if marking_covers(raw_successor, ancestor):
+    for ancestor_marking in ancestor_markings:
+        if marking_covers(raw_successor, ancestor_marking):
             growing_place_indices.update(
                 place_index
-                for place_index, (previous, current) in enumerate(zip(ancestor, raw_successor))
-                if previous < current
+                for place_index, (ancestor_tokens, successor_tokens) in enumerate(
+                    zip(ancestor_marking, raw_successor)
+                )
+                if ancestor_tokens < successor_tokens
             )
     return tuple(
         OMEGA if place_index in growing_place_indices else tokens

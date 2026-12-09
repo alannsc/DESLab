@@ -866,8 +866,8 @@ class PetriNet:
         -------
         networkx.MultiDiGraph
             Nodes are reachable markings M, represented as token counts in place
-            order. Each edge is keyed by the transition t that fired and stores
-            its event ℓ(t) in ``label``.
+            order and discovered in breadth-first order. Each edge is keyed by the
+            transition t that fired and stores its event ℓ(t) in ``label``.
 
         Raises
         ------
@@ -881,7 +881,10 @@ class PetriNet:
         """
         limit = self._validate_node_limit(max_nodes)
         self._get_starting_marking(operation=PetriNet.build_reachability_graph.__name__)
-        return cast(nx.MultiDiGraph, self._build_reachability(limit, AnalysisStage.REACHABILITY_GRAPH))
+        self._check_boundedness_for_reachability(limit)
+        graph = analysis.build_reachability_graph(self, self._generate_enabled_firings, limit)
+        self._set_marking_metadata(graph)
+        return graph
 
     def build_reachability_tree(self, *, max_nodes: Optional[int] = None) -> nx.DiGraph:
         """Build the finite tree of firing occurrences from the initial marking.
@@ -894,8 +897,10 @@ class PetriNet:
         Returns
         -------
         networkx.DiGraph
-            Nodes have a ``marking`` attribute. Only the first occurrence of each
-            marking is expanded. Later occurrences have a ``duplicate_of`` attribute.
+            Nodes are integer occurrence IDs with a ``marking`` attribute. Only the
+            first occurrence of each marking in breadth-first order is expanded.
+            Later occurrences point to that ID in ``duplicate_of``. Expanded
+            occurrences have ``terminal=True`` if no transition is enabled.
 
         Raises
         ------
@@ -909,7 +914,7 @@ class PetriNet:
         """
         limit = self._validate_node_limit(max_nodes)
         self._get_starting_marking(operation=PetriNet.build_reachability_tree.__name__)
-        return self._build_reachability(limit, AnalysisStage.REACHABILITY_TREE)
+        return self._build_exact_tree(limit, stage=AnalysisStage.REACHABILITY_TREE)
 
     def build_coverability_tree(self, *, max_nodes: Optional[int] = None) -> nx.DiGraph:
         """Build a tree that represents markings the net can cover.
@@ -924,7 +929,9 @@ class PetriNet:
         networkx.DiGraph
             Each node stores a covering marking in ``marking``. A token count of
             ``OMEGA`` represents ω, which denotes unbounded growth in that place.
-            Repeated occurrences are retained and refer to an earlier node.
+            Repeated occurrences refer to an earlier occurrence ID in
+            ``duplicate_of``. Expanded occurrences have ``terminal=True`` if no
+            transition is enabled.
 
         Raises
         ------
@@ -936,13 +943,14 @@ class PetriNet:
 
         Notes
         -----
-        P/T nets use Karp–Miller acceleration. Nets with priorities or inhibitors
-        use finite exact exploration when it can be completed.
+        P/T nets use Karp–Miller acceleration and look for repetitions on the
+        current branch. Nets with priorities or inhibitors use exact exploration
+        with global duplicate detection when the search can be completed.
         """
         limit = self._validate_node_limit(max_nodes)
         self._get_starting_marking(operation=PetriNet.build_coverability_tree.__name__)
         if self.priorities or self.inhibitors:
-            return self._build_reachability(limit, AnalysisStage.COVERABILITY_TREE)
+            return self._build_exact_tree(limit, stage=AnalysisStage.COVERABILITY_TREE)
         pt_net = self
         if self.capacities:
             pt_net, _ = self.build_net_with_complementary_places()
@@ -2014,13 +2022,13 @@ class PetriNet:
         graph.graph.update(initial_marking=self.initial_marking, places=self.places,
                            acceptance_markings=self.acceptance_markings)
 
-    def _build_reachability(self, max_nodes: Optional[int], stage: AnalysisStage) -> nx.DiGraph:
+    def _build_exact_tree(self, max_nodes: Optional[int], *, stage: AnalysisStage) -> nx.DiGraph:
         self._check_boundedness_for_reachability(max_nodes)
-        structure = analysis.build_reachability_structure(
+        tree = analysis.build_reachability_tree(
             self, self._generate_enabled_firings, max_nodes, stage=stage
         )
-        self._set_marking_metadata(structure)
-        return structure
+        self._set_marking_metadata(tree)
+        return tree
 
     def _check_boundedness_for_reachability(self, max_nodes: Optional[int]) -> None:
         has_restrictions = bool(self.priorities or self.inhibitors)
