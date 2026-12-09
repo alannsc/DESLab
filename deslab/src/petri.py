@@ -1,8 +1,12 @@
 """Weighted place/transition nets."""
 
 from collections import Counter
+from os import PathLike
 from types import MappingProxyType
-from typing import Iterable, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    AbstractSet, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Sequence,
+    Tuple, TypeVar, Union, cast,
+)
 
 import networkx as nx
 
@@ -11,8 +15,15 @@ from deslab.src import petri_analysis as analysis
 from deslab.src import validation
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import TransitionNotEnabledError, UnboundedNetError
+from deslab.src.petri_analysis import CoveringMarking, Marking
 from deslab.src.petri_constants import AnalysisStage, ArcKind, NodeKind
 from deslab.src.symbols import Symbol
+
+
+_Arc = Tuple[Symbol, Symbol, int]
+_PlaceConflict = Tuple[Symbol, Tuple[Symbol, ...]]
+_OutputPath = Union[str, PathLike]
+_TokenCount = TypeVar("_TokenCount", int, float)
 
 
 class PetriNet:
@@ -82,8 +93,8 @@ class PetriNet:
         self,
         places: Sequence[Symbol],
         transitions: Sequence[Symbol],
-        pre: Sequence[Tuple[Symbol, Symbol, int]],
-        post: Sequence[Tuple[Symbol, Symbol, int]],
+        pre: Sequence[_Arc],
+        post: Sequence[_Arc],
         initial_marking: Optional[Sequence[int]] = None,
         *,
         transition_labels: Optional[Sequence[Tuple[Symbol, Symbol]]] = None,
@@ -92,97 +103,57 @@ class PetriNet:
         name: Optional[str] = None,
         capacities: Optional[Sequence[Tuple[Symbol, int]]] = None,
         priorities: Optional[Sequence[Tuple[Symbol, Symbol]]] = None,
-        inhibitors: Optional[Sequence[Tuple[Symbol, Symbol, int]]] = None,
+        inhibitors: Optional[Sequence[_Arc]] = None,
         drawing_labels: Optional[Union[Mapping[Symbol, str], Sequence[Tuple[Symbol, str]]]] = None,
     ) -> None:
         """Initialize a net from places, transitions, arcs and optional markings.
 
         See the ``PetriNet`` class documentation for the input formats.
         """
-        self._places = validation.ensure_unique_symbols(places, "places")
-        self._transitions = validation.ensure_unique_symbols(transitions, "transitions")
-        if not self._places:
-            raise ValueError("places expected at least one place, got an empty sequence")
-        self._place_index = {p: i for i, p in enumerate(self._places)}
-        self._transition_index = {t: i for i, t in enumerate(self._transitions)}
-        for index, transition in enumerate(self.transitions):
-            if transition in self._place_index:
-                place_index = self._place_index[transition]
-                raise ValueError(f"transitions[{index}] expected a symbol distinct from "
-                                 f"places[{place_index}], got {transition!r} in both")
-
+        self._configure_places_and_transitions(places, transitions)
         self._build_arc_indexes(pre, post)
-        options = (capacities, priorities, inhibitors)
-        if initial_marking is None and any(value is not None for value in options):
-            supplied = ", ".join(field for field, value in
-                                 zip(("capacities", "priorities", "inhibitors"), options)
-                                 if value is not None)
-            raise ValueError(f"initial_marking expected when {supplied} is supplied, got None")
-
-        self._configure_capacities(capacities)
-        self._configure_priorities(priorities)
-        self._configure_inhibitors(inhibitors)
-
-        variants = (
-            ("capacities", self._capacities),
-            ("priorities", self._priorities),
-            ("inhibitors", self._inhibitors),
-        )
-        configured = [field for field, entries in variants if entries]
-        if len(configured) > 1:
-            raise ValueError(f"Expected at most one nonempty variant, got {', '.join(configured)}")
-
+        self._configure_variants(capacities, priorities, inhibitors, initial_marking)
         self._configure_labels(transition_labels, event_alphabet)
         self._drawing_labels = self._build_drawing_labels(drawing_labels)
 
         validation.ensure_type(name, (str, type(None)), "name", "a string or None")
         self._name = name
-        self._initial_marking = (None if initial_marking is None
-                                 else self._normalize_marking(initial_marking, "initial_marking"))
-        self._acceptance_markings = None
-        if acceptance_markings is not None:
-            if self._initial_marking is None:
-                raise ValueError("acceptance_markings requires an initial marking, got initial_marking=None")
-            validation.ensure_type(acceptance_markings, (list, tuple), "acceptance_markings", "a list or tuple")
-            self._acceptance_markings = frozenset(
-                self._normalize_marking(marking, f"acceptance_markings[{index}]")
-                for index, marking in enumerate(acceptance_markings)
-            )
+        self._configure_markings(initial_marking, acceptance_markings)
 
     # Model properties
 
     @property
-    def places(self):
+    def places(self) -> Tuple[Symbol, ...]:
         """Place set P as a tuple of place symbols in declaration order."""
         return self._places
 
     @property
-    def transitions(self):
+    def transitions(self) -> Tuple[Symbol, ...]:
         """Transition set T as a tuple of transition symbols in declaration order."""
         return self._transitions
 
     @property
-    def pre(self):
+    def pre(self) -> Tuple[_Arc, ...]:
         """Input arcs ``(place, transition, weight)`` with weights given by Pre."""
         return self._pre
 
     @property
-    def post(self):
+    def post(self) -> Tuple[_Arc, ...]:
         """Output arcs ``(transition, place, weight)`` with weights given by Post."""
         return self._post
 
     @property
-    def initial_marking(self):
+    def initial_marking(self) -> Optional[Marking]:
         """Initial marking M₀ as token counts in place order, or ``None``."""
         return self._initial_marking
 
     @property
-    def transition_labels(self):
+    def transition_labels(self) -> Mapping[Symbol, Symbol]:
         """Read-only labeling function ℓ from transitions in T to events in Σ or ε."""
         return self._labels
 
     @property
-    def event_alphabet(self):
+    def event_alphabet(self) -> Tuple[Symbol, ...]:
         """Visible alphabet Σ as a tuple of event labels, excluding the silent label ε."""
         return self._alphabet
 
@@ -192,7 +163,7 @@ class PetriNet:
         return self._drawing_labels
 
     @property
-    def acceptance_markings(self):
+    def acceptance_markings(self) -> Optional[FrozenSet[Marking]]:
         """Acceptance set Xₘ as a frozenset of markings, or ``None``.
 
         Each marking is a tuple of token counts in place order. ``None`` leaves
@@ -201,28 +172,28 @@ class PetriNet:
         return self._acceptance_markings
 
     @property
-    def capacities(self):
+    def capacities(self) -> Tuple[Tuple[Symbol, int], ...]:
         """Declared token bounds as ``(place, capacity)`` entries."""
         return self._capacities
 
     @property
-    def priorities(self):
+    def priorities(self) -> Tuple[Tuple[Symbol, Symbol], ...]:
         """Declared transition priorities as ``(higher, lower)`` entries."""
         return self._priorities
 
     @property
-    def inhibitors(self):
+    def inhibitors(self) -> Tuple[_Arc, ...]:
         """Declared inhibitor arcs as ``(place, transition, threshold)`` entries."""
         return self._inhibitors
 
     @property
-    def name(self):
+    def name(self) -> Optional[str]:
         """str or None: Display name supplied when constructing the net."""
         return self._name
 
     # Structure and neighborhoods
 
-    def get_input_neighbors(self, x: Symbol):
+    def get_input_neighbors(self, x: Symbol) -> Tuple[Symbol, ...]:
         """Return the sources of ordinary arcs entering a node.
 
         Parameters
@@ -250,7 +221,7 @@ class PetriNet:
             return tuple(self._inputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
-    def get_output_neighbors(self, x: Symbol):
+    def get_output_neighbors(self, x: Symbol) -> Tuple[Symbol, ...]:
         """Return the destinations of ordinary arcs leaving a node.
 
         Parameters
@@ -278,7 +249,7 @@ class PetriNet:
             return tuple(self._outputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
-    def get_neighbors(self, x: Symbol):
+    def get_neighbors(self, x: Symbol) -> Tuple[Tuple[Symbol, ...], Tuple[Symbol, ...]]:
         """Return the incoming and outgoing neighbors along ordinary arcs.
 
         Parameters
@@ -301,7 +272,7 @@ class PetriNet:
         """
         return self.get_input_neighbors(x), self.get_output_neighbors(x)
 
-    def calculate_incidence_matrix(self):
+    def calculate_incidence_matrix(self) -> Tuple[Tuple[int, ...], ...]:
         """Calculate the net change in tokens for each firing.
 
         Returns
@@ -310,10 +281,16 @@ class PetriNet:
             ``C = Post - Pre`` as a tuple of rows. Rows follow place order, and
             columns follow transition order. Each column gives one firing's effect.
         """
-        return tuple(tuple(self._outputs[t].get(p, 0) - self._inputs[t].get(p, 0)
-                           for t in self.transitions) for p in self.places)
+        rows = []
+        for place in self.places:
+            row = tuple(
+                self._outputs[transition].get(place, 0) - self._inputs[transition].get(place, 0)
+                for transition in self.transitions
+            )
+            rows.append(row)
+        return tuple(rows)
 
-    def is_ordinary(self):
+    def is_ordinary(self) -> bool:
         """Check the weights of the ordinary input and output arcs.
 
         Returns
@@ -321,9 +298,11 @@ class PetriNet:
         bool
             True if every ordinary arc has weight one.
         """
-        return all(w == 1 for _, _, w in self.pre) and all(w == 1 for _, _, w in self.post)
+        return all(weight == 1 for _, _, weight in self.pre) and all(
+            weight == 1 for _, _, weight in self.post
+        )
 
-    def is_pure(self):
+    def is_pure(self) -> bool:
         """Check for opposite ordinary arcs between a place and a transition.
 
         Returns
@@ -331,9 +310,12 @@ class PetriNet:
         bool
             True if no place is both an input and an output of the same transition.
         """
-        return all(not (self._inputs[t].keys() & self._outputs[t].keys()) for t in self.transitions)
+        for transition in self.transitions:
+            if self._inputs[transition].keys() & self._outputs[transition].keys():
+                return False
+        return True
 
-    def is_free_choice(self):
+    def is_free_choice(self) -> bool:
         """Check whether the net satisfies strict free choice.
 
         Returns
@@ -342,10 +324,13 @@ class PetriNet:
             True if each transition in a structural conflict has the shared place
             as its only ordinary input place.
         """
-        return all(self.get_input_neighbors(t) == (p,)
-                   for p, ts in self.structural_conflicts() for t in ts)
+        for place, transitions in self.structural_conflicts():
+            for transition in transitions:
+                if self.get_input_neighbors(transition) != (place,):
+                    return False
+        return True
 
-    def is_simple(self):
+    def is_simple(self) -> bool:
         """Check whether each transition belongs to at most one structural conflict.
 
         Returns
@@ -353,10 +338,12 @@ class PetriNet:
         bool
             True if no transition consumes tokens from two distinct shared input places.
         """
-        counts = Counter(t for _, ts in self.structural_conflicts() for t in ts)
-        return all(count == 1 for count in counts.values())
+        conflicts_by_transition: Counter[Symbol] = Counter()
+        for _, transitions in self.structural_conflicts():
+            conflicts_by_transition.update(transitions)
+        return all(count == 1 for count in conflicts_by_transition.values())
 
-    def structural_conflicts(self):
+    def structural_conflicts(self) -> Tuple[_PlaceConflict, ...]:
         """Find places with multiple outgoing ordinary arcs.
 
         Returns
@@ -365,12 +352,16 @@ class PetriNet:
             Each pair is ``(place, transitions)``, where ``transitions`` contains all
             transitions that consume tokens from the place, in declaration order.
         """
-        outputs = ((p, self.get_output_neighbors(p)) for p in self.places)
-        return tuple((p, ts) for p, ts in outputs if len(ts) >= 2)
+        conflicts = []
+        for place in self.places:
+            transitions = self.get_output_neighbors(place)
+            if len(transitions) >= 2:
+                conflicts.append((place, transitions))
+        return tuple(conflicts)
 
     # Markings, firing and observation
 
-    def normalize_marking(self, values):
+    def normalize_marking(self, values: Sequence[int]) -> Marking:
         """Validate a concrete marking and standardize it as a tuple.
 
         Parameters
@@ -392,7 +383,7 @@ class PetriNet:
         """
         return self._normalize_marking(values, "marking")
 
-    def is_enabled(self, t: Symbol, marking=None):
+    def is_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
         """Check whether a transition can fire at a marking.
 
         Parameters
@@ -417,9 +408,10 @@ class PetriNet:
             A required marking is missing or the marking is invalid.
         """
         self._check_transition(t, "t")
-        return self._is_transition_enabled(t, self._get_starting_marking(marking))
+        marking = self._get_starting_marking(marking)
+        return self._is_transition_enabled(t, marking)
 
-    def get_enabled_transitions(self, marking=None):
+    def get_enabled_transitions(self, marking: Optional[Sequence[int]] = None) -> Tuple[Symbol, ...]:
         """List the transitions that can fire at a marking.
 
         Parameters
@@ -437,9 +429,10 @@ class PetriNet:
         ValueError
             A required marking is missing or the marking is invalid.
         """
-        return self._find_enabled_transitions(self._get_starting_marking(marking))
+        marking = self._get_starting_marking(marking)
+        return self._find_enabled_transitions(marking)
 
-    def fire(self, t: Symbol, marking=None):
+    def fire(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> Marking:
         """Fire a transition and return the resulting marking.
 
         Parameters
@@ -475,7 +468,9 @@ class PetriNet:
             raise TransitionNotEnabledError(t, marking)
         return self._compute_successor(t, marking)
 
-    def fire_by_sequence(self, sequence: Iterable[Symbol], marking=None):
+    def fire_by_sequence(
+        self, sequence: Iterable[Symbol], marking: Optional[Sequence[int]] = None
+    ) -> Marking:
         """Fire transitions in the supplied order.
 
         Parameters
@@ -504,17 +499,16 @@ class PetriNet:
             A transition cannot fire at its step. The error includes the zero-based position.
         """
         marking = self._get_starting_marking(marking)
-        transitions = validation.get_iterator(
-            sequence, "sequence", "an iterable of transitions", excluded_types=(str, bytes)
-        )
-        for position, t in enumerate(transitions):
-            self._check_transition(t, f"sequence[{position}]")
-            if not self._is_transition_enabled(t, marking):
-                raise TransitionNotEnabledError(t, marking, position)
-            marking = self._compute_successor(t, marking)
+        for position, transition in self._iter_sequence_transitions(sequence):
+            if not self._is_transition_enabled(transition, marking):
+                raise TransitionNotEnabledError(transition, marking, position)
+            marking = self._compute_successor(transition, marking)
         return marking
 
-    def fire_by_vector(self, v, marking=None, *, check_executability=False):
+    def fire_by_vector(
+        self, v: Sequence[int], marking: Optional[Sequence[int]] = None,
+        *, check_executability: bool = False,
+    ) -> Marking:
         """Calculate the result of a vector of firing counts.
 
         Parameters
@@ -546,20 +540,24 @@ class PetriNet:
         The state equation can give a valid marking even when no firing order exists.
         """
         validation.ensure_type(check_executability, bool, "check_executability", "a boolean")
-        counts = validation.ensure_counts(v, self.transitions, "v", NodeKind.TRANSITION.value)
+        firing_counts = validation.ensure_counts(v, self.transitions, "v", NodeKind.TRANSITION.value)
         marking = self._get_starting_marking(marking, operation=PetriNet.fire_by_vector.__name__)
-        candidate = list(marking)
-        for transition, count in zip(self.transitions, counts):
+
+        candidate_marking = list(marking)
+        for transition, count in zip(self.transitions, firing_counts):
             if count == 0:
                 continue
             for place_index, change in self._calculate_transition_effect(transition):
-                candidate[place_index] += change * count
-        target = self._normalize_marking(candidate, "resulting marking")
-        if check_executability and not self._can_execute_vector(marking, counts):
-            raise ValueError(f"v={counts!r} has no executable firing sequence from marking {marking!r}")
-        return target
+                candidate_marking[place_index] += change * count
+        resulting_marking = self._normalize_marking(candidate_marking, "resulting marking")
 
-    def get_observed_word(self, sequence: Iterable[Symbol]):
+        if check_executability and not self._can_execute_vector(marking, firing_counts):
+            raise ValueError(
+                f"v={firing_counts!r} has no executable firing sequence from marking {marking!r}"
+            )
+        return resulting_marking
+
+    def get_observed_word(self, sequence: Iterable[Symbol]) -> Tuple[Symbol, ...]:
         """Map transition symbols to their visible events in sequence order.
 
         Parameters
@@ -581,18 +579,14 @@ class PetriNet:
         KeyError
             A step names an unknown transition.
         """
-        transitions = validation.get_iterator(
-            sequence, "sequence", "an iterable of transitions", excluded_types=(str, bytes)
-        )
         events = []
-        for position, t in enumerate(transitions):
-            self._check_transition(t, f"sequence[{position}]")
-            event = self.transition_labels[t]
+        for _, transition in self._iter_sequence_transitions(sequence):
+            event = self.transition_labels[transition]
             if event != epsilon:
                 events.append(event)
         return tuple(events)
 
-    def is_lambda_free(self):
+    def is_lambda_free(self) -> bool:
         """Check whether every transition has a visible label.
 
         Returns
@@ -602,7 +596,7 @@ class PetriNet:
         """
         return epsilon not in self.transition_labels.values()
 
-    def get_effective_conflicts(self, marking=None):
+    def get_effective_conflicts(self, marking: Optional[Sequence[int]] = None) -> Tuple[_PlaceConflict, ...]:
         """Find structural conflict groups with insufficient tokens for joint consumption.
 
         Parameters
@@ -626,7 +620,9 @@ class PetriNet:
         enabled = set(self._find_enabled_transitions(marking))
         return self._find_effective_conflicts(marking, enabled)
 
-    def get_real_conflicts(self, marking=None, *, hypothesis):
+    def get_real_conflicts(
+        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int
+    ) -> Tuple[Tuple[Symbol, Symbol, Tuple[Symbol, ...]], ...]:
         """Find conflicts among enabled transitions with the same event label.
 
         Parameters
@@ -651,31 +647,39 @@ class PetriNet:
         ValueError
             The hypothesis is outside its allowed values or the marking is missing or invalid.
         """
-        hypothesis = validation.ensure_integer(hypothesis, "hypothesis", expected="the integer 1 or 2")
+        expected = "the integer 1 or 2"
+        hypothesis = validation.ensure_integer(hypothesis, "hypothesis", expected=expected)
         if hypothesis not in (1, 2):
-            raise ValueError(f"hypothesis expected the integer 1 or 2, got {hypothesis!r}")
+            raise ValueError(f"hypothesis expected {expected}, got {hypothesis!r}")
+
         marking = self._get_starting_marking(marking)
         enabled = set(self._find_enabled_transitions(marking))
         conflicts = []
         for place, transitions in self.structural_conflicts():
-            groups = {}
+            transitions_by_event: Dict[Symbol, List[Symbol]] = {}
             for transition in transitions:
                 if transition in enabled:
                     event = self.transition_labels[transition]
-                    groups.setdefault(event, []).append(transition)
-            for event, group in groups.items():
-                if len(group) < 2:
+                    transitions_by_event.setdefault(event, []).append(transition)
+
+            for event, same_event_transitions in transitions_by_event.items():
+                if len(same_event_transitions) < 2:
                     continue
                 if hypothesis == 1:
-                    demand = sum(self._consumers[place][t] for t in group)
-                    if event not in self.event_alphabet or demand <= marking[self._place_index[place]]:
+                    demand = sum(
+                        self._consumers[place][transition] for transition in same_event_transitions
+                    )
+                    if (
+                        event not in self.event_alphabet
+                        or demand <= marking[self._place_index[place]]
+                    ):
                         continue
-                conflicts.append((place, event, tuple(group)))
+                conflicts.append((place, event, tuple(same_event_transitions)))
         return tuple(conflicts)
 
     # Exploration and analysis
 
-    def build_net_with_complementary_places(self):
+    def build_net_with_complementary_places(self) -> Tuple["PetriNet", Dict[Symbol, Symbol]]:
         """Build a P/T net whose complementary places track free capacity.
 
         Returns
@@ -706,44 +710,48 @@ class PetriNet:
         initial = self._get_starting_marking(
             operation=PetriNet.build_net_with_complementary_places.__name__
         )
-        used_symbols = set(self.places) | set(self.transitions)
-        complementary_places = {}
-        for p, _ in self.capacities:
-            base = f"{p}_free"
-            symbol = base
-            suffix = 2
-            while symbol in used_symbols:
-                symbol = f"{base}_{suffix}"
-                suffix += 1
-            complementary_places[p] = symbol
-            used_symbols.add(symbol)
+        complementary_places = self._build_complementary_place_map()
 
         pre, post = list(self.pre), list(self.post)
-        for t in self.transitions:
-            for i, change in self._calculate_transition_effect(t):
-                complementary_place = complementary_places.get(self.places[i])
+        for transition in self.transitions:
+            for place_index, change in self._calculate_transition_effect(transition):
+                place = self.places[place_index]
+                complementary_place = complementary_places.get(place)
                 if complementary_place is None:
                     continue
                 if change > 0:
-                    pre.append((complementary_place, t, change))
+                    pre.append((complementary_place, transition, change))
                 else:
-                    post.append((t, complementary_place, -change))
+                    post.append((transition, complementary_place, -change))
 
-        def extend_marking(marking):
-            return marking + tuple(capacity - marking[self._place_index[p]]
-                                   for p, capacity in self.capacities)
+        def extend_marking(marking: Marking) -> Marking:
+            free_capacity = tuple(
+                capacity - marking[self._place_index[place]]
+                for place, capacity in self.capacities
+            )
+            return marking + free_capacity
 
         acceptance_markings = self.acceptance_markings
-        if acceptance_markings is not None:
-            acceptance_markings = [extend_marking(marking) for marking in acceptance_markings]
-        net = PetriNet(self.places + tuple(complementary_places.values()), self.transitions,
-                       pre, post, extend_marking(initial),
-                       transition_labels=list(self.transition_labels.items()),
-                       event_alphabet=self.event_alphabet, acceptance_markings=acceptance_markings,
-                       name=self.name, drawing_labels=self.drawing_labels)
+        extended_acceptance_markings = (
+            [extend_marking(marking) for marking in acceptance_markings]
+            if acceptance_markings is not None else None
+        )
+
+        net = PetriNet(
+            self.places + tuple(complementary_places.values()),
+            self.transitions,
+            pre,
+            post,
+            extend_marking(initial),
+            transition_labels=list(self.transition_labels.items()),
+            event_alphabet=self.event_alphabet,
+            acceptance_markings=extended_acceptance_markings,
+            name=self.name,
+            drawing_labels=self.drawing_labels,
+        )
         return net, complementary_places
 
-    def build_net_without_priorities_or_inhibitors(self):
+    def build_net_without_priorities_or_inhibitors(self) -> "PetriNet":
         """Build the P/T net obtained by removing priorities or inhibitor arcs.
 
         Returns
@@ -764,14 +772,21 @@ class PetriNet:
             return self
 
         acceptance_markings = self.acceptance_markings
-        if acceptance_markings is not None:
-            acceptance_markings = list(acceptance_markings)
-        return PetriNet(self.places, self.transitions, self.pre, self.post, self.initial_marking,
-                        transition_labels=list(self.transition_labels.items()),
-                        event_alphabet=self.event_alphabet, acceptance_markings=acceptance_markings,
-                        name=self.name, drawing_labels=self.drawing_labels)
+        acceptance_entries = list(acceptance_markings) if acceptance_markings is not None else None
+        return PetriNet(
+            self.places,
+            self.transitions,
+            self.pre,
+            self.post,
+            self.initial_marking,
+            transition_labels=list(self.transition_labels.items()),
+            event_alphabet=self.event_alphabet,
+            acceptance_markings=acceptance_entries,
+            name=self.name,
+            drawing_labels=self.drawing_labels,
+        )
 
-    def build_reachability_graph(self, *, max_nodes=None):
+    def build_reachability_graph(self, *, max_nodes: Optional[int] = None) -> nx.MultiDiGraph:
         """Build the finite graph of reachable markings from the initial marking.
 
         Parameters
@@ -798,9 +813,9 @@ class PetriNet:
         """
         limit = self._validate_node_limit(max_nodes)
         self._get_starting_marking(operation=PetriNet.build_reachability_graph.__name__)
-        return self._build_reachability(limit, AnalysisStage.REACHABILITY_GRAPH)
+        return cast(nx.MultiDiGraph, self._build_reachability(limit, AnalysisStage.REACHABILITY_GRAPH))
 
-    def build_reachability_tree(self, *, max_nodes=None):
+    def build_reachability_tree(self, *, max_nodes: Optional[int] = None) -> nx.DiGraph:
         """Build the finite tree of firing occurrences from the initial marking.
 
         Parameters
@@ -828,7 +843,7 @@ class PetriNet:
         self._get_starting_marking(operation=PetriNet.build_reachability_tree.__name__)
         return self._build_reachability(limit, AnalysisStage.REACHABILITY_TREE)
 
-    def build_coverability_tree(self, *, max_nodes=None):
+    def build_coverability_tree(self, *, max_nodes: Optional[int] = None) -> nx.DiGraph:
         """Build a tree that represents markings the net can cover.
 
         Parameters
@@ -865,12 +880,13 @@ class PetriNet:
             pt_net, _ = self.build_net_with_complementary_places()
         tree = analysis.build_coverability_tree(pt_net, pt_net._generate_enabled_firings, limit)
         if self.capacities:
+            original_place_count = len(self.places)
             for node in tree.nodes.values():
-                node["marking"] = node["marking"][:len(self.places)]
+                node["marking"] = node["marking"][:original_place_count]
         self._set_marking_metadata(tree)
         return tree
 
-    def is_reachable(self, marking, *, max_nodes=None):
+    def is_reachable(self, marking: Sequence[int], *, max_nodes: Optional[int] = None) -> bool:
         """Check whether the exact marking is reachable from the initial marking.
 
         Parameters
@@ -895,7 +911,7 @@ class PetriNet:
         target = validation.ensure_counts(marking, self.places, "marking", NodeKind.PLACE.value)
         return target in self.build_reachability_graph(max_nodes=max_nodes)
 
-    def is_coverable(self, marking, *, max_nodes=None):
+    def is_coverable(self, marking: Sequence[int], *, max_nodes: Optional[int] = None) -> bool:
         """Check whether a reachable marking meets or exceeds every target count.
 
         Parameters
@@ -917,9 +933,12 @@ class PetriNet:
             The node budget was exceeded and the result is inconclusive.
         """
         target = validation.ensure_counts(marking, self.places, "marking", NodeKind.PLACE.value)
-        return any(analysis.marking_covers(m, target) for m in self._get_covering_markings(max_nodes))
+        return any(
+            analysis.marking_covers(candidate, target)
+            for candidate in self._get_covering_markings(max_nodes)
+        )
 
-    def calculate_place_bounds(self, *, max_nodes=None):
+    def calculate_place_bounds(self, *, max_nodes: Optional[int] = None) -> CoveringMarking:
         """Calculate finite per-place bounds or detect unbounded growth.
 
         Parameters
@@ -938,13 +957,13 @@ class PetriNet:
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
         """
-        bounds = [0] * len(self.places)
+        bounds: List[Union[int, float]] = [0] * len(self.places)
         for marking in self._get_covering_markings(max_nodes):
-            for i, value in enumerate(marking):
-                bounds[i] = max(bounds[i], value)
+            for place_index, tokens in enumerate(marking):
+                bounds[place_index] = max(bounds[place_index], tokens)
         return tuple(bounds)
 
-    def is_bounded(self, k=None, *, max_nodes=None):
+    def is_bounded(self, k: Optional[int] = None, *, max_nodes: Optional[int] = None) -> bool:
         """Check boundedness or a specified uniform bound on the number of tokens.
 
         Parameters
@@ -972,7 +991,7 @@ class PetriNet:
             return analysis.OMEGA not in bounds
         return all(bound <= k for bound in bounds)
 
-    def is_safe(self, *, max_nodes=None):
+    def is_safe(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether every reachable marking has at most one token in each place.
 
         Parameters
@@ -992,7 +1011,7 @@ class PetriNet:
         """
         return self.is_bounded(1, max_nodes=max_nodes)
 
-    def find_fireable_transitions(self, *, max_nodes=None):
+    def find_fireable_transitions(self, *, max_nodes: Optional[int] = None) -> Tuple[Symbol, ...]:
         """Find transitions that can fire at least once from the initial marking.
 
         Parameters
@@ -1010,14 +1029,15 @@ class PetriNet:
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
         """
+        graph: nx.DiGraph
         if self.priorities or self.inhibitors:
             graph = self.build_reachability_graph(max_nodes=max_nodes)
         else:
             graph = self.build_coverability_tree(max_nodes=max_nodes)
         fireable = {edge["transition"] for _, _, edge in graph.edges(data=True)}
-        return tuple(t for t in self.transitions if t in fireable)
+        return tuple(transition for transition in self.transitions if transition in fireable)
 
-    def has_deadlock(self, *, max_nodes=None):
+    def has_deadlock(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether the net can reach a marking with no enabled transitions.
 
         Parameters
@@ -1040,7 +1060,7 @@ class PetriNet:
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         return any(degree == 0 for _, degree in graph.out_degree())
 
-    def is_nonblocking(self, *, max_nodes=None):
+    def is_nonblocking(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether each reachable marking can reach an acceptance marking.
 
         Parameters
@@ -1068,7 +1088,7 @@ class PetriNet:
         targets = self.acceptance_markings.intersection(graph)
         return analysis.can_each_marking_reach_a_target(graph, targets)
 
-    def find_home_markings(self, *, max_nodes=None):
+    def find_home_markings(self, *, max_nodes: Optional[int] = None) -> Tuple[Marking, ...]:
         """Find markings reachable from every reachable marking.
 
         Parameters
@@ -1090,13 +1110,13 @@ class PetriNet:
         """
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         condensation = nx.condensation(graph)
-        sinks = [c for c, degree in condensation.out_degree() if degree == 0]
-        if len(sinks) != 1:
+        sink_components = [component for component, degree in condensation.out_degree() if degree == 0]
+        if len(sink_components) != 1:
             return ()
-        members = condensation.nodes[sinks[0]]["members"]
-        return tuple(m for m in graph if m in members)
+        home_markings = condensation.nodes[sink_components[0]]["members"]
+        return tuple(marking for marking in graph if marking in home_markings)
 
-    def is_reversible(self, *, max_nodes=None):
+    def is_reversible(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether every reachable marking can return to the initial marking.
 
         Parameters
@@ -1117,9 +1137,10 @@ class PetriNet:
             The node budget was exceeded and the result is inconclusive.
         """
         graph = self.build_reachability_graph(max_nodes=max_nodes)
-        return analysis.can_each_marking_reach_a_target(graph, (self.initial_marking,))
+        initial_marking = cast(Marking, self.initial_marking)
+        return analysis.can_each_marking_reach_a_target(graph, (initial_marking,))
 
-    def is_persistent(self, *, max_nodes=None):
+    def is_persistent(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether firing preserves the enabling of other enabled transitions.
 
         Parameters
@@ -1141,10 +1162,19 @@ class PetriNet:
             The node budget was exceeded and the result is inconclusive.
         """
         graph = self.build_reachability_graph(max_nodes=max_nodes)
-        enabled = {m: {t for _, _, t in graph.out_edges(m, keys=True)} for m in graph}
-        return all(enabled[m] - {t} <= enabled[n] for m, n, t in graph.edges(keys=True))
+        enabled_by_marking = {
+            marking: {transition for _, _, transition in graph.out_edges(marking, keys=True)}
+            for marking in graph
+        }
+        for marking, successor, transition in graph.edges(keys=True):
+            other_enabled = enabled_by_marking[marking] - {transition}
+            if not other_enabled.issubset(enabled_by_marking[successor]):
+                return False
+        return True
 
-    def find_reachable_effective_conflicts(self, *, max_nodes=None):
+    def find_reachable_effective_conflicts(
+        self, *, max_nodes: Optional[int] = None
+    ) -> Tuple[Tuple[Marking, Symbol, Tuple[Symbol, ...]], ...]:
         """Find effective conflicts at each reachable marking.
 
         Parameters
@@ -1168,12 +1198,12 @@ class PetriNet:
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         conflicts = []
         for marking in graph:
-            enabled = {t for _, _, t in graph.out_edges(marking, keys=True)}
+            enabled = {transition for _, _, transition in graph.out_edges(marking, keys=True)}
             for place, transitions in self._find_effective_conflicts(marking, enabled):
                 conflicts.append((marking, place, transitions))
         return tuple(conflicts)
 
-    def is_live(self, *, max_nodes=None):
+    def is_live(self, *, max_nodes: Optional[int] = None) -> bool:
         """Check whether all transitions are live at level L4.
 
         Parameters
@@ -1197,7 +1227,9 @@ class PetriNet:
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         return analysis.check_liveness(graph, self.transitions)
 
-    def calculate_liveness_levels(self, *, k=2, max_nodes=None):
+    def calculate_liveness_levels(
+        self, *, k: int = 2, max_nodes: Optional[int] = None
+    ) -> Dict[Symbol, int]:
         """Calculate the highest liveness level of each transition on the exact graph.
 
         Parameters
@@ -1224,7 +1256,7 @@ class PetriNet:
             self.build_reachability_graph(max_nodes=max_nodes), self.transitions, k
         )
 
-    def calculate_place_invariants(self):
+    def calculate_place_invariants(self) -> Tuple[Tuple[int, ...], ...]:
         """Find primitive nonnegative place invariants of minimal support.
 
         Returns
@@ -1236,7 +1268,9 @@ class PetriNet:
         columns = zip(*self.calculate_incidence_matrix())
         return analysis.calculate_place_invariants(len(self.places), columns)
 
-    def calculate_conservative_components(self, *, max_nodes=None):
+    def calculate_conservative_components(
+        self, *, max_nodes: Optional[int] = None
+    ) -> Tuple[Tuple[Tuple[int, ...], int], ...]:
         """Find conserved token sums along the executions of this marked net.
 
         Parameters
@@ -1256,14 +1290,20 @@ class PetriNet:
             The node budget was exceeded and the result is inconclusive.
         """
         fireable = set(self.find_fireable_transitions(max_nodes=max_nodes))
-        columns = (col for t, col in zip(self.transitions, zip(*self.calculate_incidence_matrix()))
-                   if t in fireable)
-        return analysis.calculate_conservative_components(len(self.places), columns,
-                                                          self.initial_marking)
+        columns = zip(*self.calculate_incidence_matrix())
+        fireable_columns = (
+            column for transition, column in zip(self.transitions, columns) if transition in fireable
+        )
+        return analysis.calculate_conservative_components(
+            len(self.places), fireable_columns, cast(Marking, self.initial_marking)
+        )
 
     # PDF export
 
-    def draw_reachability_graph(self, *, max_nodes=None, output=None, show=True):
+    def draw_reachability_graph(
+        self, *, max_nodes: Optional[int] = None,
+        output: Optional[_OutputPath] = None, show: bool = True,
+    ) -> str:
         """Export the exact reachability graph to PDF.
 
         Parameters
@@ -1294,7 +1334,10 @@ class PetriNet:
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         return draw_marking_structure(self, graph, "Reachability graph", output=output, show=show)
 
-    def draw_reachability_tree(self, *, max_nodes=None, output=None, show=True):
+    def draw_reachability_tree(
+        self, *, max_nodes: Optional[int] = None,
+        output: Optional[_OutputPath] = None, show: bool = True,
+    ) -> str:
         """Export the exact reachability tree with repeated occurrences marked.
 
         Parameters
@@ -1325,7 +1368,10 @@ class PetriNet:
         tree = self.build_reachability_tree(max_nodes=max_nodes)
         return draw_marking_structure(self, tree, "Reachability tree", output=output, show=show)
 
-    def draw_coverability_tree(self, *, max_nodes=None, output=None, show=True):
+    def draw_coverability_tree(
+        self, *, max_nodes: Optional[int] = None,
+        output: Optional[_OutputPath] = None, show: bool = True,
+    ) -> str:
         """Export the coverability tree, showing unbounded counts as omega.
 
         Parameters
@@ -1356,7 +1402,10 @@ class PetriNet:
         tree = self.build_coverability_tree(max_nodes=max_nodes)
         return draw_marking_structure(self, tree, "Coverability tree", output=output, show=show)
 
-    def draw_coverability_graph(self, *, max_nodes=None, output=None, show=True):
+    def draw_coverability_graph(
+        self, *, max_nodes: Optional[int] = None,
+        output: Optional[_OutputPath] = None, show: bool = True,
+    ) -> str:
         """Export the coverability graph after merging equal markings.
 
         Parameters
@@ -1390,125 +1439,260 @@ class PetriNet:
 
     # Internal helpers
 
-    def _validate_member(self, value, field, kind: NodeKind):
-        validation.ensure_symbol(value, field)
-        if kind is NodeKind.PLACE:
-            declared, alternate, alternate_kind = self._place_index, self._transition_index, NodeKind.TRANSITION
-        else:
-            declared, alternate, alternate_kind = self._transition_index, self._place_index, NodeKind.PLACE
-        if value not in declared:
-            actual_kind = alternate_kind.value if value in alternate else "unknown symbol"
-            raise ValueError(f"{field} expected a declared {kind.value}, got {actual_kind} {value!r}")
+    def _configure_places_and_transitions(
+        self, places: Sequence[Symbol], transitions: Sequence[Symbol]
+    ) -> None:
+        self._places = validation.ensure_unique_symbols(places, "places")
+        self._transitions = validation.ensure_unique_symbols(transitions, "transitions")
+        if not self._places:
+            raise ValueError("places expected at least one place, got an empty sequence")
 
-    def _validate_arcs(self, values, kind: ArcKind):
+        self._place_index = {place: index for index, place in enumerate(self._places)}
+        self._transition_index = {
+            transition: index for index, transition in enumerate(self._transitions)
+        }
+        for index, transition in enumerate(self.transitions):
+            if transition in self._place_index:
+                place_index = self._place_index[transition]
+                raise ValueError(f"transitions[{index}] expected a symbol distinct from "
+                                 f"places[{place_index}], got {transition!r} in both")
+
+    def _validate_member(self, symbol: Symbol, input_path: str, kind: NodeKind) -> None:
+        validation.ensure_symbol(symbol, input_path)
+        if kind is NodeKind.PLACE:
+            declared = self._place_index
+            other_nodes = self._transition_index
+            other_kind = NodeKind.TRANSITION
+        else:
+            declared = self._transition_index
+            other_nodes = self._place_index
+            other_kind = NodeKind.PLACE
+
+        if symbol not in declared:
+            actual_kind = other_kind.value if symbol in other_nodes else "unknown symbol"
+            raise ValueError(
+                f"{input_path} expected a declared {kind.value}, got {actual_kind} {symbol!r}"
+            )
+
+    def _validate_arcs(
+        self, entries: Sequence[_Arc], kind: ArcKind
+    ) -> Dict[Tuple[Symbol, Symbol], int]:
         field = kind.value
-        validation.ensure_type(values, (list, tuple), field, "a list or tuple")
+        validation.ensure_list_or_tuple(entries, field)
+
         if kind is ArcKind.POST:
             source_kind, target_kind = NodeKind.TRANSITION, NodeKind.PLACE
         else:
             source_kind, target_kind = NodeKind.PLACE, NodeKind.TRANSITION
         weight_field = "threshold" if kind is ArcKind.INHIBITOR else "weight"
-        arcs = {}
-        seen = {}
         fields = (source_kind.value, target_kind.value, weight_field)
-        for index, entry in enumerate(values):
-            location = f"{field}[{index}]"
-            source, target, weight = validation.ensure_entry(entry, location, fields)
-            self._validate_member(source, f"{location}[0] (source)", source_kind)
-            self._validate_member(target, f"{location}[1] (destination)", target_kind)
-            edge = (source, target)
-            if edge in arcs:
-                raise ValueError(f"{location} expected a unique arc, got {edge!r} "
-                                 f"already declared at {seen[edge]}")
-            seen[edge] = location
-            arcs[edge] = validation.ensure_integer(weight, f"{location}[2] ({weight_field})", minimum=1)
-        return arcs
 
-    def _build_arc_indexes(self, pre, post):
+        arc_weights = {}
+        arc_positions: Dict[Tuple[Symbol, Symbol], int] = {}
+        for index, arc in enumerate(entries):
+            input_path = f"{field}[{index}]"
+            source, target, weight = validation.ensure_entry_shape(arc, input_path, fields)
+            self._validate_member(source, f"{input_path}[0] (source)", source_kind)
+            self._validate_member(target, f"{input_path}[1] (destination)", target_kind)
+
+            edge = (source, target)
+            if edge in arc_weights:
+                previous_index = arc_positions[edge]
+                raise ValueError(
+                    f"{input_path} expected a unique arc, got {edge!r} "
+                    f"already declared at {field}[{previous_index}]"
+                )
+
+            arc_positions[edge] = index
+            arc_weights[edge] = validation.ensure_integer(
+                weight, f"{input_path}[2] ({weight_field})", minimum=1
+            )
+        return arc_weights
+
+    def _build_arc_indexes(self, pre: Sequence[_Arc], post: Sequence[_Arc]) -> None:
         consumption = self._validate_arcs(pre, ArcKind.PRE)
         production = self._validate_arcs(post, ArcKind.POST)
-        self._pre = tuple((p, t, w) for (p, t), w in consumption.items())
-        self._post = tuple((t, p, w) for (t, p), w in production.items())
+        self._pre = tuple(
+            (place, transition, weight) for (place, transition), weight in consumption.items()
+        )
+        self._post = tuple(
+            (transition, place, weight) for (transition, place), weight in production.items()
+        )
 
-        inputs = {t: {} for t in self._transitions}
-        outputs = {t: {} for t in self._transitions}
-        consumers = {p: {} for p in self._places}
-        producers = {p: {} for p in self._places}
-        for (p, t), w in consumption.items():
-            inputs[t][p] = w
-            consumers[p][t] = w
-        for (t, p), w in production.items():
-            outputs[t][p] = w
-            producers[p][t] = w
+        inputs: Dict[Symbol, Dict[Symbol, int]] = {transition: {} for transition in self._transitions}
+        outputs: Dict[Symbol, Dict[Symbol, int]] = {transition: {} for transition in self._transitions}
+        consumers: Dict[Symbol, Dict[Symbol, int]] = {place: {} for place in self._places}
+        producers: Dict[Symbol, Dict[Symbol, int]] = {place: {} for place in self._places}
+        for (place, transition), weight in consumption.items():
+            inputs[transition][place] = weight
+            consumers[place][transition] = weight
+        for (transition, place), weight in production.items():
+            outputs[transition][place] = weight
+            producers[place][transition] = weight
 
         # Sparse Pre/Post indexes support both neighbor queries and firing.
-        self._inputs = {t: dict(sorted(inputs[t].items(), key=lambda arc: self._place_index[arc[0]]))
-                        for t in self._transitions}
-        self._outputs = {t: dict(sorted(outputs[t].items(), key=lambda arc: self._place_index[arc[0]]))
-                         for t in self._transitions}
-        self._consumers = {p: dict(sorted(consumers[p].items(), key=lambda arc: self._transition_index[arc[0]]))
-                           for p in self._places}
-        self._producers = {p: tuple(sorted(producers[p], key=self._transition_index.__getitem__))
-                           for p in self._places}
+        self._inputs = {
+            transition: dict(sorted(arcs.items(), key=lambda arc: self._place_index[arc[0]]))
+            for transition, arcs in inputs.items()
+        }
+        self._outputs = {
+            transition: dict(sorted(arcs.items(), key=lambda arc: self._place_index[arc[0]]))
+            for transition, arcs in outputs.items()
+        }
+        self._consumers = {
+            place: dict(sorted(arcs.items(), key=lambda arc: self._transition_index[arc[0]]))
+            for place, arcs in consumers.items()
+        }
+        self._producers = {
+            place: tuple(sorted(arcs, key=self._transition_index.__getitem__))
+            for place, arcs in producers.items()
+        }
 
-    def _configure_capacities(self, capacities):
-        entries = () if capacities is None else capacities
-        validation.ensure_type(entries, (list, tuple), "capacities", "a list or tuple")
-        capacity = {}
-        seen = {}
-        for index, entry in enumerate(entries):
-            location = f"capacities[{index}]"
-            p, value = validation.ensure_entry(entry, location, ("place", "capacity"))
-            self._validate_member(p, f"{location}[0] (place)", NodeKind.PLACE)
-            if p in capacity:
-                raise ValueError(f"{location}[0] expected a unique capacity, got {p!r} "
-                                 f"already declared at {seen[p]}[0]")
-            seen[p] = location
-            capacity[p] = validation.ensure_integer(value, f"{location}[1] (capacity for {p!r})", minimum=1)
-        self._capacities = tuple(capacity.items())
+    def _configure_variants(
+        self,
+        capacities: Optional[Sequence[Tuple[Symbol, int]]],
+        priorities: Optional[Sequence[Tuple[Symbol, Symbol]]],
+        inhibitors: Optional[Sequence[_Arc]],
+        initial_marking: Optional[Sequence[int]],
+    ) -> None:
+        if initial_marking is None:
+            declared_variants = (
+                ("capacities", capacities),
+                ("priorities", priorities),
+                ("inhibitors", inhibitors),
+            )
+            supplied = ", ".join(field for field, value in declared_variants if value is not None)
+            if supplied:
+                raise ValueError(f"initial_marking expected when {supplied} is supplied, got None")
 
-    def _configure_priorities(self, priorities):
-        priority_entries = () if priorities is None else priorities
-        validation.ensure_type(priority_entries, (list, tuple), "priorities", "a list or tuple")
-        relation = nx.DiGraph()
-        for index, entry in enumerate(priority_entries):
-            location = f"priorities[{index}]"
-            higher, lower = validation.ensure_entry(entry, location, ("higher", "lower"))
-            self._validate_member(higher, f"{location}[0] (higher)", NodeKind.TRANSITION)
-            self._validate_member(lower, f"{location}[1] (lower)", NodeKind.TRANSITION)
+        self._configure_capacities(capacities)
+        self._configure_priorities(priorities)
+        self._configure_inhibitors(inhibitors)
+
+        variants = (
+            ("capacities", self._capacities),
+            ("priorities", self._priorities),
+            ("inhibitors", self._inhibitors),
+        )
+        configured = [field for field, entries in variants if entries]
+        if len(configured) > 1:
+            raise ValueError(f"Expected at most one nonempty variant, got {', '.join(configured)}")
+
+    def _configure_capacities(self, capacities: Optional[Sequence[Tuple[Symbol, int]]]) -> None:
+        if capacities is None:
+            capacities = ()
+        validation.ensure_list_or_tuple(capacities, "capacities")
+
+        capacity_by_place = {}
+        capacity_positions: Dict[Symbol, int] = {}
+        for index, capacity_pair in enumerate(capacities):
+            input_path = f"capacities[{index}]"
+            place, capacity = validation.ensure_entry_shape(
+                capacity_pair, input_path, ("place", "capacity")
+            )
+            self._validate_member(place, f"{input_path}[0] (place)", NodeKind.PLACE)
+
+            if place in capacity_positions:
+                previous_index = capacity_positions[place]
+                raise ValueError(
+                    f"{input_path}[0] expected a unique capacity, got {place!r} "
+                    f"already declared at capacities[{previous_index}][0]"
+                )
+
+            capacity_positions[place] = index
+            capacity_by_place[place] = validation.ensure_integer(
+                capacity, f"{input_path}[1] (capacity for {place!r})", minimum=1
+            )
+        self._capacities = tuple(capacity_by_place.items())
+
+    def _configure_priorities(self, priorities: Optional[Sequence[Tuple[Symbol, Symbol]]]) -> None:
+        if priorities is None:
+            priorities = ()
+        validation.ensure_list_or_tuple(priorities, "priorities")
+
+        relation: nx.DiGraph = nx.DiGraph()
+        for index, priority_pair in enumerate(priorities):
+            input_path = f"priorities[{index}]"
+            higher, lower = validation.ensure_entry_shape(
+                priority_pair, input_path, ("higher", "lower")
+            )
+            self._validate_member(higher, f"{input_path}[0] (higher)", NodeKind.TRANSITION)
+            self._validate_member(lower, f"{input_path}[1] (lower)", NodeKind.TRANSITION)
+
             if relation.has_edge(higher, lower):
-                first = relation.edges[higher, lower]["location"]
-                raise ValueError(f"{location} expected a unique priority, got "
-                                 f"{(higher, lower)!r} already declared at {first}")
-            relation.add_edge(higher, lower, location=location)
+                previous_path = relation.edges[higher, lower]["input_path"]
+                raise ValueError(
+                    f"{input_path} expected a unique priority, got "
+                    f"{(higher, lower)!r} already declared at {previous_path}"
+                )
+            relation.add_edge(higher, lower, input_path=input_path)
+
         if not nx.is_directed_acyclic_graph(relation):
             cycle = nx.find_cycle(relation)
-            entries = ", ".join(f"{relation.edges[edge]['location']}={edge!r}" for edge in cycle)
-            raise ValueError(f"priorities expected an acyclic relation, got a cycle at {entries}")
+            cycle_entries = ", ".join(
+                f"{relation.edges[edge]['input_path']}={edge!r}" for edge in cycle
+            )
+            raise ValueError(f"priorities expected an acyclic relation, got a cycle at {cycle_entries}")
+
         self._priorities = tuple(relation.edges())
-        self._higher = {t: nx.ancestors(relation, t) for t in relation if relation.in_degree(t)}
+        self._higher = {
+            transition: nx.ancestors(relation, transition)
+            for transition in relation
+            if relation.in_degree(transition)
+        }
 
-    def _configure_inhibitors(self, inhibitors):
-        inhibitor_arcs = self._validate_arcs(() if inhibitors is None else inhibitors, ArcKind.INHIBITOR)
-        self._inhibitors = tuple((p, t, w) for (p, t), w in inhibitor_arcs.items())
+    def _configure_inhibitors(self, inhibitors: Optional[Sequence[_Arc]]) -> None:
+        if inhibitors is None:
+            inhibitors = ()
+        inhibitor_arcs = self._validate_arcs(inhibitors, ArcKind.INHIBITOR)
+        self._inhibitors = tuple(
+            (place, transition, threshold) for (place, transition), threshold in inhibitor_arcs.items()
+        )
 
-    def _configure_labels(self, transition_labels, event_alphabet):
-        overrides = () if transition_labels is None else transition_labels
-        validation.ensure_type(overrides, (list, tuple), "transition_labels", "a list or tuple")
-        labels = {t: t for t in self._transitions}
-        locations = {}
-        for index, entry in enumerate(overrides):
-            location = f"transition_labels[{index}]"
-            t, event = validation.ensure_entry(entry, location, ("transition", "event"))
-            self._validate_member(t, f"{location}[0] (transition)", NodeKind.TRANSITION)
-            event = validation.ensure_symbol(event, f"{location}[1] (event for {t!r})")
-            if t in locations:
-                raise ValueError(f"{location}[0] expected a unique label assignment, got "
-                                 f"{t!r} already declared at {locations[t]}[0]")
-            locations[t] = location
-            labels[t] = event
+    def _configure_labels(
+        self,
+        transition_labels: Optional[Sequence[Tuple[Symbol, Symbol]]],
+        event_alphabet: Optional[Sequence[Symbol]],
+    ) -> None:
+        if transition_labels is None:
+            transition_labels = ()
+        validation.ensure_list_or_tuple(transition_labels, "transition_labels")
+
+        labels = {transition: transition for transition in self._transitions}
+        label_positions: Dict[Symbol, int] = {}
+        for index, label_pair in enumerate(transition_labels):
+            input_path = f"transition_labels[{index}]"
+            validation.ensure_list_or_tuple(label_pair, input_path)
+            if len(label_pair) != 2:
+                raise ValueError(
+                    f"{input_path} expected 2 elements (transition, event), "
+                    f"got {len(label_pair)}: {label_pair!r}"
+                )
+
+            transition, event = label_pair
+            self._validate_member(transition, f"{input_path}[0] (transition)", NodeKind.TRANSITION)
+            validation.ensure_symbol(event, f"{input_path}[1] (event for {transition!r})")
+
+            if transition in label_positions:
+                previous_index = label_positions[transition]
+                raise ValueError(
+                    f"{input_path}[0] expected a unique label assignment, got "
+                    f"{transition!r} already declared at transition_labels[{previous_index}][0]"
+                )
+
+            label_positions[transition] = index
+            labels[transition] = event
 
         self._labels = MappingProxyType(labels)  # Prevent label edits that could invalidate the alphabet.
+
+        self._alphabet = self._build_event_alphabet(event_alphabet, labels, label_positions)
+
+    def _build_event_alphabet(
+        self,
+        event_alphabet: Optional[Sequence[Symbol]],
+        labels: Mapping[Symbol, Symbol],
+        label_positions: Mapping[Symbol, int],
+    ) -> Tuple[Symbol, ...]:
         if event_alphabet is None:
             visible_events = []
             seen = set()
@@ -1516,178 +1700,268 @@ class PetriNet:
                 if event != epsilon and event not in seen:
                     visible_events.append(event)
                     seen.add(event)
-            self._alphabet = tuple(visible_events)
-            return
+            return tuple(visible_events)
 
-        self._alphabet = validation.ensure_unique_symbols(event_alphabet, "event_alphabet")
-        if epsilon in self._alphabet:
-            index = self._alphabet.index(epsilon)
+        alphabet = validation.ensure_unique_symbols(event_alphabet, "event_alphabet")
+        if epsilon in alphabet:
+            index = alphabet.index(epsilon)
             raise ValueError(f"event_alphabet[{index}] expected a visible event, "
                              f"got {epsilon!r} reserved for silent steps")
-        declared_events = set(self._alphabet)
-        for t, event in labels.items():
-            if event != epsilon and event not in declared_events:
-                location = (f"{locations[t]}[1]" if t in locations
-                            else f"transitions[{self._transition_index[t]}] (default event)")
-                raise ValueError(f"{location} expected an event declared in event_alphabet, "
-                                 f"got {event!r}")
 
-    def _build_drawing_labels(self, drawing_labels):
-        labels = {}
+        declared_events = set(alphabet)
+        for transition, event in labels.items():
+            if event == epsilon or event in declared_events:
+                continue
+
+            if transition in label_positions:
+                index = label_positions[transition]
+                input_path = f"transition_labels[{index}][1]"
+            else:
+                index = self._transition_index[transition]
+                input_path = f"transitions[{index}] (default event)"
+            raise ValueError(f"{input_path} expected an event declared in event_alphabet, "
+                             f"got {event!r}")
+        return alphabet
+
+    def _build_drawing_labels(
+        self, drawing_labels: Optional[Union[Mapping[Symbol, str], Sequence[Tuple[Symbol, str]]]]
+    ) -> Mapping[Symbol, str]:
+        labels: Dict[Symbol, str] = {}
         if drawing_labels is None:
             return MappingProxyType(labels)
+        entries: Iterable[Tuple[Symbol, str]]
         if isinstance(drawing_labels, Mapping):
             entries = drawing_labels.items()
         else:
             validation.ensure_type(drawing_labels, (list, tuple), "drawing_labels",
                                    "a mapping or a list or tuple of pairs")
             entries = drawing_labels
-        for index, entry in enumerate(entries):
-            location = f"drawing_labels[{index}]"
-            symbol, label = validation.ensure_entry(entry, location, ("symbol", "label"))
-            symbol = validation.ensure_symbol(symbol, f"{location}[0]")
+
+        for index, label_pair in enumerate(entries):
+            input_path = f"drawing_labels[{index}]"
+            symbol, latex_label = validation.ensure_entry_shape(
+                label_pair, input_path, ("symbol", "label")
+            )
+            validation.ensure_symbol(symbol, f"{input_path}[0]")
             if symbol not in self._place_index and symbol not in self._transition_index:
-                raise ValueError(f"{location}[0] expected a declared place or transition, got {symbol!r}")
+                raise ValueError(f"{input_path}[0] expected a declared place or transition, got {symbol!r}")
             if symbol in labels:
-                raise ValueError(f"{location}[0] has a duplicate drawing label for {symbol!r}")
-            validation.ensure_type(label, str, f"{location}[1] (label for {symbol!r})", "a LaTeX string")
-            labels[symbol] = label
+                raise ValueError(f"{input_path}[0] has a duplicate drawing label for {symbol!r}")
+
+            validation.ensure_type(
+                latex_label, str, f"{input_path}[1] (label for {symbol!r})", "a LaTeX string"
+            )
+            labels[symbol] = latex_label
         return MappingProxyType(labels)
 
-    def _normalize_marking(self, values, field):
-        marking = validation.ensure_counts(values, self.places, field, NodeKind.PLACE.value)
-        for p, capacity in self.capacities:
-            i = self._place_index[p]
-            if marking[i] > capacity:
-                raise ValueError(f"{field}[{i}] (place {self.places[i]!r}) expected at most "
-                                 f"{capacity} tokens (capacity), got {marking[i]}")
+    def _configure_markings(
+        self,
+        initial_marking: Optional[Sequence[int]],
+        acceptance_markings: Optional[Sequence[Sequence[int]]],
+    ) -> None:
+        marking = None
+        if initial_marking is not None:
+            marking = self._normalize_marking(initial_marking, "initial_marking")
+        self._initial_marking = marking
+
+        self._acceptance_markings = None
+        if acceptance_markings is None:
+            return
+        if self._initial_marking is None:
+            raise ValueError("acceptance_markings requires an initial marking, got initial_marking=None")
+
+        validation.ensure_list_or_tuple(acceptance_markings, "acceptance_markings")
+        self._acceptance_markings = frozenset(
+            self._normalize_marking(marking, f"acceptance_markings[{index}]")
+            for index, marking in enumerate(acceptance_markings)
+        )
+
+    def _normalize_marking(self, values: Sequence[int], input_path: str) -> Marking:
+        marking = validation.ensure_counts(values, self.places, input_path, NodeKind.PLACE.value)
+        for place, capacity in self.capacities:
+            place_index = self._place_index[place]
+            tokens = marking[place_index]
+            if tokens > capacity:
+                raise ValueError(f"{input_path}[{place_index}] (place {self.places[place_index]!r}) "
+                                 f"expected at most {capacity} tokens (capacity), got {tokens}")
         return marking
 
-    def _get_starting_marking(self, marking=None, *, operation="This operation"):
+    def _get_starting_marking(
+        self, marking: Optional[Sequence[int]] = None, *, operation: str = "This operation"
+    ) -> Marking:
         if marking is not None:
             return self.normalize_marking(marking)
         if self.initial_marking is None:
             raise ValueError(f"{operation} requires an initial marking, got None")
         return self.initial_marking
 
-    def _is_locally_enabled(self, t, marking):
-        if not all(marking[self._place_index[p]] >= weight
-                   for p, weight in self._inputs[t].items()):
+    def _is_locally_enabled(self, transition: Symbol, marking: CoveringMarking) -> bool:
+        if not all(
+            marking[self._place_index[place]] >= weight
+            for place, weight in self._inputs[transition].items()
+        ):
             return False
+
         # Resolve arc targets with the same lookup used to validate transitions.
-        transition_index = self._transition_index[t]
-        if not all(marking[self._place_index[p]] < threshold
-                   for p, target, threshold in self.inhibitors
-                   if self._transition_index[target] == transition_index):
+        transition_index = self._transition_index[transition]
+        if not all(
+            marking[self._place_index[place]] < threshold
+            for place, target, threshold in self.inhibitors
+            if self._transition_index[target] == transition_index
+        ):
             return False
-        for p, capacity in self.capacities:
-            tokens = marking[self._place_index[p]]
-            consumed = self._inputs[t].get(p, 0)
-            produced = self._outputs[t].get(p, 0)
+
+        for place, capacity in self.capacities:
+            tokens = marking[self._place_index[place]]
+            consumed = self._inputs[transition].get(place, 0)
+            produced = self._outputs[transition].get(place, 0)
             if tokens - consumed + produced > capacity:
                 return False
         return True
 
-    def _is_transition_enabled(self, t, marking):
-        return self._is_locally_enabled(t, marking) and not any(
-            self._is_locally_enabled(higher, marking) for higher in self._higher.get(t, ())
+    def _is_transition_enabled(self, transition: Symbol, marking: CoveringMarking) -> bool:
+        return self._is_locally_enabled(transition, marking) and not any(
+            self._is_locally_enabled(higher, marking) for higher in self._higher.get(transition, ())
         )
 
-    def _find_enabled_transitions(self, marking):
-        enabled = tuple(t for t in self.transitions if self._is_locally_enabled(t, marking))
+    def _find_enabled_transitions(self, marking: CoveringMarking) -> Tuple[Symbol, ...]:
+        locally_enabled = tuple(
+            transition for transition in self.transitions if self._is_locally_enabled(transition, marking)
+        )
         if not self._higher:
-            return enabled
-        available = set(enabled)
-        return tuple(t for t in enabled if available.isdisjoint(self._higher.get(t, ())))
+            return locally_enabled
+        locally_enabled_set = set(locally_enabled)
+        return tuple(
+            transition for transition in locally_enabled
+            if locally_enabled_set.isdisjoint(self._higher.get(transition, ()))
+        )
 
-    def _calculate_transition_effect(self, t):
-        """Return the nonzero entries of column t of Post minus Pre."""
-        changes = dict(self._outputs[t])
-        for place, consumed in self._inputs[t].items():
+    def _calculate_transition_effect(self, transition: Symbol) -> Tuple[Tuple[int, int], ...]:
+        """Return the nonzero entries of the transition's column of Post minus Pre."""
+        changes = dict(self._outputs[transition])
+        for place, consumed in self._inputs[transition].items():
             changes[place] = changes.get(place, 0) - consumed
         return tuple((self._place_index[place], change) for place, change in changes.items() if change)
 
-    def _compute_successor(self, t, marking):
-        next_marking = list(marking)
-        for i, change in self._calculate_transition_effect(t):
-            if next_marking[i] != analysis.OMEGA:
-                next_marking[i] += change
-        return tuple(next_marking)
+    def _compute_successor(
+        self, transition: Symbol, marking: Tuple[_TokenCount, ...]
+    ) -> Tuple[_TokenCount, ...]:
+        successor = list(marking)
+        for place_index, change in self._calculate_transition_effect(transition):
+            if successor[place_index] != analysis.OMEGA:
+                successor[place_index] += change
+        return tuple(successor)
 
-    def _generate_enabled_firings(self, marking):
+    def _generate_enabled_firings(
+        self, marking: Tuple[_TokenCount, ...]
+    ) -> Iterator[Tuple[Symbol, Tuple[_TokenCount, ...]]]:
         # The node budget or the first ω can stop exploration before later firings.
         for transition in self._find_enabled_transitions(marking):
             yield transition, self._compute_successor(transition, marking)
 
-    def _check_transition(self, t, field):
-        validation.ensure_symbol(t, field)
-        if t not in self._transition_index:
-            actual = NodeKind.PLACE.value if t in self._place_index else "unknown symbol"
-            raise KeyError(f"{field} expected a declared transition, got {actual} {t!r}")
+    def _check_transition(self, transition: Symbol, input_path: str) -> None:
+        validation.ensure_symbol(transition, input_path)
+        if transition not in self._transition_index:
+            actual_kind = NodeKind.PLACE.value if transition in self._place_index else "unknown symbol"
+            raise KeyError(f"{input_path} expected a declared transition, got {actual_kind} {transition!r}")
 
-    def _can_execute_vector(self, marking, counts):
-        initial = (marking, counts)
-        pending = [initial]
-        seen = {initial}
+    def _iter_sequence_transitions(self, sequence: Iterable[Symbol]) -> Iterator[Tuple[int, Symbol]]:
+        transitions = validation.get_iterator(
+            sequence, "sequence", "an iterable of transitions", excluded_types=(str, bytes)
+        )
+        for position, transition in enumerate(transitions):
+            self._check_transition(transition, f"sequence[{position}]")
+            yield position, transition
+
+    def _can_execute_vector(self, marking: Marking, counts: Tuple[int, ...]) -> bool:
+        initial_state = (marking, counts)
+        pending = [initial_state]
+        visited = {initial_state}
         while pending:
-            current, remaining_counts = pending.pop()
+            current_marking, remaining_counts = pending.pop()
             if not any(remaining_counts):
                 return True
-            for transition in self._find_enabled_transitions(current):
-                index = self._transition_index[transition]
-                if remaining_counts[index] == 0:
+            for transition in self._find_enabled_transitions(current_marking):
+                transition_index = self._transition_index[transition]
+                if remaining_counts[transition_index] == 0:
                     continue
                 next_counts = list(remaining_counts)
-                next_counts[index] -= 1
-                state = (self._compute_successor(transition, current), tuple(next_counts))
-                if state not in seen:
-                    seen.add(state)
-                    pending.append(state)
+                next_counts[transition_index] -= 1
+                successor = self._compute_successor(transition, current_marking)
+                next_state = (successor, tuple(next_counts))
+                if next_state not in visited:
+                    visited.add(next_state)
+                    pending.append(next_state)
         return False
 
-    def _find_effective_conflicts(self, marking, enabled):
+    def _find_effective_conflicts(
+        self, marking: Marking, enabled: AbstractSet[Symbol]
+    ) -> Tuple[_PlaceConflict, ...]:
         conflicts = []
-        for p, transitions in self.structural_conflicts():
-            group = tuple(t for t in transitions if t in enabled)
-            consumption = sum(self._consumers[p][t] for t in group)
-            if len(group) >= 2 and marking[self._place_index[p]] < consumption:
-                conflicts.append((p, group))
+        for place, transitions in self.structural_conflicts():
+            enabled_group = tuple(transition for transition in transitions if transition in enabled)
+            if len(enabled_group) < 2:
+                continue
+            demand = sum(self._consumers[place][transition] for transition in enabled_group)
+            available_tokens = marking[self._place_index[place]]
+            if demand > available_tokens:
+                conflicts.append((place, enabled_group))
         return tuple(conflicts)
 
+    def _build_complementary_place_map(self) -> Dict[Symbol, Symbol]:
+        used_symbols = set(self.places) | set(self.transitions)
+        complementary_places = {}
+        for place, _ in self.capacities:
+            base_symbol = f"{place}_free"
+            symbol = base_symbol
+            suffix = 2
+            while symbol in used_symbols:
+                symbol = f"{base_symbol}_{suffix}"
+                suffix += 1
+            complementary_places[place] = symbol
+            used_symbols.add(symbol)
+        return complementary_places
+
     @staticmethod
-    def _validate_node_limit(max_nodes):
+    def _validate_node_limit(max_nodes: Optional[int]) -> Optional[int]:
         return None if max_nodes is None else validation.ensure_integer(max_nodes, "max_nodes", minimum=1)
 
-    def _get_covering_markings(self, max_nodes):
+    def _get_covering_markings(self, max_nodes: Optional[int]) -> Iterable[CoveringMarking]:
         if self.priorities or self.inhibitors:
             return self.build_reachability_graph(max_nodes=max_nodes)
         tree = self.build_coverability_tree(max_nodes=max_nodes)
         return (node["marking"] for node in tree.nodes.values())
 
-    def _set_marking_metadata(self, graph):
+    def _set_marking_metadata(self, graph: nx.DiGraph) -> None:
         graph.graph.update(initial_marking=self.initial_marking, places=self.places,
                            acceptance_markings=self.acceptance_markings)
 
-    def _build_reachability(self, max_nodes, stage: AnalysisStage):
-        restricted = self.priorities or self.inhibitors
-        # A budget allows exact enumeration even if the unrestricted model grows.
-        if not restricted or max_nodes is None:
-            pt_net = self
-            if restricted:
-                pt_net = self.build_net_without_priorities_or_inhibitors()
-            elif self.capacities:
-                pt_net, _ = self.build_net_with_complementary_places()
-            try:
-                analysis.build_coverability_tree(
-                    pt_net, pt_net._generate_enabled_firings, max_nodes, stop_on_omega=True
-                )
-            except UnboundedNetError as error:
-                if not restricted:
-                    raise
-                raise ValueError("The P/T relaxation is unbounded; set max_nodes for exact "
-                                 "exploration of the priority or inhibitor net") from error
-        graph = analysis.build_reachability_structure(
+    def _build_reachability(self, max_nodes: Optional[int], stage: AnalysisStage) -> nx.DiGraph:
+        self._check_boundedness_for_reachability(max_nodes)
+        structure = analysis.build_reachability_structure(
             self, self._generate_enabled_firings, max_nodes, stage=stage
         )
-        self._set_marking_metadata(graph)
-        return graph
+        self._set_marking_metadata(structure)
+        return structure
+
+    def _check_boundedness_for_reachability(self, max_nodes: Optional[int]) -> None:
+        has_restrictions = bool(self.priorities or self.inhibitors)
+        # A budget allows exact enumeration even if the unrestricted model grows.
+        if has_restrictions and max_nodes is not None:
+            return
+
+        pt_net = self
+        if has_restrictions:
+            pt_net = self.build_net_without_priorities_or_inhibitors()
+        elif self.capacities:
+            pt_net, _ = self.build_net_with_complementary_places()
+
+        try:
+            analysis.build_coverability_tree(
+                pt_net, pt_net._generate_enabled_firings, max_nodes, stop_on_omega=True
+            )
+        except UnboundedNetError as error:
+            if not has_restrictions:
+                raise
+            raise ValueError("The P/T relaxation is unbounded; set max_nodes for exact "
+                             "exploration of the priority or inhibitor net") from error
