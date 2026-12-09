@@ -119,6 +119,8 @@ N.draw_coverability_graph(output='N-coverability-graph.pdf', show=False)
 
 The reachability graph has one node per reachable marking. The trees retain separate occurrences and mark repeated leaves with an asterisk. For a marked P/T net, including one with capacities, `build_coverability_tree()` can use `OMEGA` to represent a token count that can grow without bound. The coverability graph merges nodes with equal marking vectors. It coincides with the reachability graph for bounded P/T nets. Use `build_reachability_graph()`, `build_reachability_tree()`, or `build_coverability_tree()` to inspect the corresponding structures in Python.
 
+`has_deadlock()` checks the exact reachability graph for a reachable marking with no enabled transitions. A terminal acceptance marking also counts as a deadlock.
+
 The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities, and inhibitor arcs are supplied separately via `capacities`, `priorities`, and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when exploration completes. Exceeding the exploration budget raises `AnalysisLimitError`. PDF export for these structures supports up to 100 nodes.
 
 ## Compatibility with older Python versions and the previous setup

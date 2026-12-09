@@ -1049,6 +1049,7 @@ class PetriNet:
         -------
         bool
             Whether a deadlock is reachable from the initial marking.
+            A reachable acceptance marking can also be a deadlock.
 
         Raises
         ------
@@ -1059,34 +1060,6 @@ class PetriNet:
         """
         graph = self.build_reachability_graph(max_nodes=max_nodes)
         return any(degree == 0 for _, degree in graph.out_degree())
-
-    def is_nonblocking(self, *, max_nodes: Optional[int] = None) -> bool:
-        """Check whether each reachable marking can reach an acceptance marking.
-
-        Parameters
-        ----------
-        max_nodes : int, optional
-            Positive node budget for each stage of exact exploration.
-
-        Returns
-        -------
-        bool
-            Whether all reachable markings can reach the specified acceptance set.
-
-        Raises
-        ------
-        UnboundedNetError
-            The P/T net is provably unbounded.
-        AnalysisLimitError
-            The node budget was exceeded and the result is inconclusive.
-        ValueError
-            No acceptance set was specified.
-        """
-        if self.acceptance_markings is None:
-            raise ValueError("is_nonblocking requires acceptance_markings")
-        graph = self.build_reachability_graph(max_nodes=max_nodes)
-        targets = self.acceptance_markings.intersection(graph)
-        return analysis.can_each_marking_reach_a_target(graph, targets)
 
     def find_home_markings(self, *, max_nodes: Optional[int] = None) -> Tuple[Marking, ...]:
         """Find markings reachable from every reachable marking.
