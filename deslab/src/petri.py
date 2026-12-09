@@ -361,28 +361,6 @@ class PetriNet:
 
     # Markings, firing and observation
 
-    def normalize_marking(self, values: Sequence[int]) -> Marking:
-        """Validate a concrete marking and standardize it as a tuple.
-
-        Parameters
-        ----------
-        values : sequence of int
-            List or tuple of nonnegative token counts, one per place.
-
-        Returns
-        -------
-        marking M
-            A tuple of integer token counts in place order.
-
-        Raises
-        ------
-        TypeError
-            The marking or an individual count has an incompatible type.
-        ValueError
-            The number of counts is wrong, a count is negative, or a capacity is exceeded.
-        """
-        return self._normalize_marking(values, "marking")
-
     def is_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
         """Check whether a transition can fire at a marking.
 
@@ -549,7 +527,9 @@ class PetriNet:
                 continue
             for place_index, change in self._calculate_transition_effect(transition):
                 candidate_marking[place_index] += change * count
-        resulting_marking = self._normalize_marking(candidate_marking, "resulting marking")
+        resulting_marking = validation.ensure_marking(
+            candidate_marking, self.places, self.capacities, "resulting marking"
+        )
 
         if check_executability and not self._can_execute_vector(marking, firing_counts):
             raise ValueError(
@@ -1734,7 +1714,9 @@ class PetriNet:
     ) -> None:
         marking = None
         if initial_marking is not None:
-            marking = self._normalize_marking(initial_marking, "initial_marking")
+            marking = validation.ensure_marking(
+                initial_marking, self.places, self.capacities, "initial_marking"
+            )
         self._initial_marking = marking
 
         self._acceptance_markings = None
@@ -1745,25 +1727,17 @@ class PetriNet:
 
         validation.ensure_list_or_tuple(acceptance_markings, "acceptance_markings")
         self._acceptance_markings = frozenset(
-            self._normalize_marking(marking, f"acceptance_markings[{index}]")
+            validation.ensure_marking(
+                marking, self.places, self.capacities, f"acceptance_markings[{index}]"
+            )
             for index, marking in enumerate(acceptance_markings)
         )
-
-    def _normalize_marking(self, values: Sequence[int], input_path: str) -> Marking:
-        marking = validation.ensure_counts(values, self.places, input_path, NodeKind.PLACE.value)
-        for place, capacity in self.capacities:
-            place_index = self._position_by_place[place]
-            tokens = marking[place_index]
-            if tokens > capacity:
-                raise ValueError(f"{input_path}[{place_index}] (place {self.places[place_index]!r}) "
-                                 f"expected at most {capacity} tokens (capacity), got {tokens}")
-        return marking
 
     def _get_starting_marking(
         self, marking: Optional[Sequence[int]] = None, *, operation: str = "This operation"
     ) -> Marking:
         if marking is not None:
-            return self.normalize_marking(marking)
+            return validation.ensure_marking(marking, self.places, self.capacities, "marking")
         if self.initial_marking is None:
             raise ValueError(f"{operation} requires an initial marking, got None")
         return self.initial_marking

@@ -6,6 +6,7 @@
 
 #import  deslab
 import subprocess
+from deslab.src import validation as _validation
 from deslab.src.exceptions import deslabError
 from deslab.src.def_const import *
 import networkx as nx
@@ -882,7 +883,9 @@ def openviewer(filepdf):
 def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
     """Export an automaton or Petri net PDF, optionally opening the viewer.
 
-    For a single Petri net, ``marking`` overrides its initial marking.
+    For a single Petri net, ``marking`` gives token counts in place order and
+    must respect the declared capacities. If omitted, the drawing uses the
+    initial marking, or shows the structure without tokens when none was set.
 
     ``output`` selects the PDF destination; by default it is saved in the current
     directory. ``show=False`` supports notebooks, CI and machines without a GUI.
@@ -929,7 +932,10 @@ def _draw_petri(net, marking, save_file):
 
     global fig_counter
     fig_counter = 1
-    marking = net.initial_marking if marking is None else net.normalize_marking(marking)
+    if marking is None:
+        marking = net.initial_marking
+    else:
+        marking = _validation.ensure_marking(marking, net.places, net.capacities, "marking")
     document = petri_document(net, marking, dir_path[WORKING])
     tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
     tex_file.write_text(document, encoding="utf-8")

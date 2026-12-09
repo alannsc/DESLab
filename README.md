@@ -90,7 +90,7 @@ draw(N, output='N.pdf', show=False)
 
 Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations.
 
-An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. `normalize_marking()` validates token counts and returns a tuple. `get_enabled_transitions()` lists the transitions that can fire at M.
+An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities.
 
 `fire()`, `fire_by_sequence()`, and `fire_by_vector()` start from M₀ by default. Pass `marking` to choose another starting marking M. A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
@@ -100,7 +100,7 @@ The pair returned by `get_neighbors(x)` contains the incoming and outgoing neigh
 
 `G1.to_petri_net()` converts a finite automaton with textual event symbols to a Petri net with the same generated and marked languages. The places reuse state names, with unique text names for composite states. Each automaton arc becomes a distinctly named transition such as `t1`, carrying the original event symbol.
 
-Draw one Petri net per `draw()` call. Pass `marking=[0, 1]` to show a different marking. Transitions are solid black vertical bars and standard places are circles of the same outer height. Solid arrows have filled, notched heads. Labels are centered below the symbols. A single letter with digits, such as `p1` or `t_2`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
+Draw one Petri net per `draw()` call. Use `draw(N, marking=[0, 1], show=False)` to show a different marking. By default, the drawing shows the initial marking, or the net structure without tokens when no initial marking is defined. Transitions are solid black vertical bars and standard places are circles of the same outer height. Solid arrows have filled, notched heads. Labels are centered below the symbols. A single letter with digits, such as `p1` or `t_2`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
 
 Use `drawing_labels` to customize the drawing labels. It takes the same format as `fsa`'s `table` argument, a dictionary or a list of `(symbol, label)` pairs. Write LaTeX math expressions without dollar delimiters. Omitted symbols use their default presentation. The labels apply to places and transitions in the net and to transition occurrences in marking diagrams. `transition_labels` supplies the event associated with each firing.
 
