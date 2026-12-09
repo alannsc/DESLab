@@ -111,7 +111,7 @@ class PetriNet:
         See the ``PetriNet`` class documentation for the input formats.
         """
         self._configure_places_and_transitions(places, transitions)
-        self._build_arc_indexes(pre, post)
+        self._configure_ordinary_arcs(pre, post)
         self._configure_variants(capacities, priorities, inhibitors, initial_marking)
         self._configure_labels(transition_labels, event_alphabet)
         self._drawing_labels = self._build_drawing_labels(drawing_labels)
@@ -215,9 +215,9 @@ class PetriNet:
             The symbol does not belong to the net.
         """
         validation.ensure_symbol(x, "x")
-        if x in self._place_index:
+        if x in self._position_by_place:
             return self._producers[x]
-        if x in self._transition_index:
+        if x in self._position_by_transition:
             return tuple(self._inputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
@@ -243,9 +243,9 @@ class PetriNet:
             The symbol does not belong to the net.
         """
         validation.ensure_symbol(x, "x")
-        if x in self._place_index:
+        if x in self._position_by_place:
             return tuple(self._consumers[x])
-        if x in self._transition_index:
+        if x in self._position_by_transition:
             return tuple(self._outputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
@@ -671,7 +671,7 @@ class PetriNet:
                     )
                     if (
                         event not in self.event_alphabet
-                        or demand <= marking[self._place_index[place]]
+                        or demand <= marking[self._position_by_place[place]]
                     ):
                         continue
                 conflicts.append((place, event, tuple(same_event_transitions)))
@@ -726,7 +726,7 @@ class PetriNet:
 
         def extend_marking(marking: Marking) -> Marking:
             free_capacity = tuple(
-                capacity - marking[self._place_index[place]]
+                capacity - marking[self._position_by_place[place]]
                 for place, capacity in self.capacities
             )
             return marking + free_capacity
@@ -1420,25 +1420,25 @@ class PetriNet:
         if not self._places:
             raise ValueError("places expected at least one place, got an empty sequence")
 
-        self._place_index = {place: index for index, place in enumerate(self._places)}
-        self._transition_index = {
+        self._position_by_place = {place: index for index, place in enumerate(self._places)}
+        self._position_by_transition = {
             transition: index for index, transition in enumerate(self._transitions)
         }
         for index, transition in enumerate(self.transitions):
-            if transition in self._place_index:
-                place_index = self._place_index[transition]
+            if transition in self._position_by_place:
+                place_index = self._position_by_place[transition]
                 raise ValueError(f"transitions[{index}] expected a symbol distinct from "
                                  f"places[{place_index}], got {transition!r} in both")
 
     def _validate_member(self, symbol: Symbol, input_path: str, kind: NodeKind) -> None:
         validation.ensure_symbol(symbol, input_path)
         if kind is NodeKind.PLACE:
-            declared = self._place_index
-            other_nodes = self._transition_index
+            declared = self._position_by_place
+            other_nodes = self._position_by_transition
             other_kind = NodeKind.TRANSITION
         else:
-            declared = self._transition_index
-            other_nodes = self._place_index
+            declared = self._position_by_transition
+            other_nodes = self._position_by_place
             other_kind = NodeKind.PLACE
 
         if symbol not in declared:
@@ -1482,7 +1482,7 @@ class PetriNet:
             )
         return arc_weights
 
-    def _build_arc_indexes(self, pre: Sequence[_Arc], post: Sequence[_Arc]) -> None:
+    def _configure_ordinary_arcs(self, pre: Sequence[_Arc], post: Sequence[_Arc]) -> None:
         consumption = self._validate_arcs(pre, ArcKind.PRE)
         production = self._validate_arcs(post, ArcKind.POST)
         self._pre = tuple(
@@ -1503,21 +1503,21 @@ class PetriNet:
             outputs[transition][place] = weight
             producers[place][transition] = weight
 
-        # Sparse Pre/Post indexes support both neighbor queries and firing.
+        # Sparse Pre/Post maps support both neighbor queries and firing.
         self._inputs = {
-            transition: dict(sorted(arcs.items(), key=lambda arc: self._place_index[arc[0]]))
+            transition: dict(sorted(arcs.items(), key=lambda arc: self._position_by_place[arc[0]]))
             for transition, arcs in inputs.items()
         }
         self._outputs = {
-            transition: dict(sorted(arcs.items(), key=lambda arc: self._place_index[arc[0]]))
+            transition: dict(sorted(arcs.items(), key=lambda arc: self._position_by_place[arc[0]]))
             for transition, arcs in outputs.items()
         }
         self._consumers = {
-            place: dict(sorted(arcs.items(), key=lambda arc: self._transition_index[arc[0]]))
+            place: dict(sorted(arcs.items(), key=lambda arc: self._position_by_transition[arc[0]]))
             for place, arcs in consumers.items()
         }
         self._producers = {
-            place: tuple(sorted(arcs, key=self._transition_index.__getitem__))
+            place: tuple(sorted(arcs, key=self._position_by_transition.__getitem__))
             for place, arcs in producers.items()
         }
 
@@ -1690,7 +1690,7 @@ class PetriNet:
                 index = label_positions[transition]
                 input_path = f"transition_labels[{index}][1]"
             else:
-                index = self._transition_index[transition]
+                index = self._position_by_transition[transition]
                 input_path = f"transitions[{index}] (default event)"
             raise ValueError(f"{input_path} expected an event declared in event_alphabet, "
                              f"got {event!r}")
@@ -1716,7 +1716,7 @@ class PetriNet:
                 label_pair, input_path, ("symbol", "label")
             )
             validation.ensure_symbol(symbol, f"{input_path}[0]")
-            if symbol not in self._place_index and symbol not in self._transition_index:
+            if symbol not in self._position_by_place and symbol not in self._position_by_transition:
                 raise ValueError(f"{input_path}[0] expected a declared place or transition, got {symbol!r}")
             if symbol in labels:
                 raise ValueError(f"{input_path}[0] has a duplicate drawing label for {symbol!r}")
@@ -1752,7 +1752,7 @@ class PetriNet:
     def _normalize_marking(self, values: Sequence[int], input_path: str) -> Marking:
         marking = validation.ensure_counts(values, self.places, input_path, NodeKind.PLACE.value)
         for place, capacity in self.capacities:
-            place_index = self._place_index[place]
+            place_index = self._position_by_place[place]
             tokens = marking[place_index]
             if tokens > capacity:
                 raise ValueError(f"{input_path}[{place_index}] (place {self.places[place_index]!r}) "
@@ -1770,22 +1770,22 @@ class PetriNet:
 
     def _is_locally_enabled(self, transition: Symbol, marking: CoveringMarking) -> bool:
         if not all(
-            marking[self._place_index[place]] >= weight
+            marking[self._position_by_place[place]] >= weight
             for place, weight in self._inputs[transition].items()
         ):
             return False
 
         # Resolve arc targets with the same lookup used to validate transitions.
-        transition_index = self._transition_index[transition]
+        transition_index = self._position_by_transition[transition]
         if not all(
-            marking[self._place_index[place]] < threshold
+            marking[self._position_by_place[place]] < threshold
             for place, target, threshold in self.inhibitors
-            if self._transition_index[target] == transition_index
+            if self._position_by_transition[target] == transition_index
         ):
             return False
 
         for place, capacity in self.capacities:
-            tokens = marking[self._place_index[place]]
+            tokens = marking[self._position_by_place[place]]
             consumed = self._inputs[transition].get(place, 0)
             produced = self._outputs[transition].get(place, 0)
             if tokens - consumed + produced > capacity:
@@ -1814,7 +1814,7 @@ class PetriNet:
         changes = dict(self._outputs[transition])
         for place, consumed in self._inputs[transition].items():
             changes[place] = changes.get(place, 0) - consumed
-        return tuple((self._place_index[place], change) for place, change in changes.items() if change)
+        return tuple((self._position_by_place[place], change) for place, change in changes.items() if change)
 
     def _compute_successor(
         self, transition: Symbol, marking: Tuple[_TokenCount, ...]
@@ -1834,8 +1834,8 @@ class PetriNet:
 
     def _check_transition(self, transition: Symbol, input_path: str) -> None:
         validation.ensure_symbol(transition, input_path)
-        if transition not in self._transition_index:
-            actual_kind = NodeKind.PLACE.value if transition in self._place_index else "unknown symbol"
+        if transition not in self._position_by_transition:
+            actual_kind = NodeKind.PLACE.value if transition in self._position_by_place else "unknown symbol"
             raise KeyError(f"{input_path} expected a declared transition, got {actual_kind} {transition!r}")
 
     def _iter_sequence_transitions(self, sequence: Iterable[Symbol]) -> Iterator[Tuple[int, Symbol]]:
@@ -1855,7 +1855,7 @@ class PetriNet:
             if not any(remaining_counts):
                 return True
             for transition in self._find_enabled_transitions(current_marking):
-                transition_index = self._transition_index[transition]
+                transition_index = self._position_by_transition[transition]
                 if remaining_counts[transition_index] == 0:
                     continue
                 next_counts = list(remaining_counts)
@@ -1876,7 +1876,7 @@ class PetriNet:
             if len(enabled_group) < 2:
                 continue
             demand = sum(self._consumers[place][transition] for transition in enabled_group)
-            available_tokens = marking[self._place_index[place]]
+            available_tokens = marking[self._position_by_place[place]]
             if demand > available_tokens:
                 conflicts.append((place, enabled_group))
         return tuple(conflicts)
