@@ -486,12 +486,12 @@ class PetriNet:
         TransitionNotEnabledError
             A transition cannot fire at its step. The error includes the zero-based position.
         """
-        marking = self._get_starting_marking(marking)
+        current_marking = self._get_starting_marking(marking)
         for position, transition in self._iter_sequence_transitions(sequence):
-            if not self._is_transition_enabled(transition, marking):
-                raise TransitionNotEnabledError(transition, marking, position)
-            marking = self._compute_successor(transition, marking)
-        return marking
+            if not self._is_transition_enabled(transition, current_marking):
+                raise TransitionNotEnabledError(transition, current_marking, position)
+            current_marking = self._compute_successor(transition, current_marking)
+        return current_marking
 
     def fire_by_event(
         self, event: Symbol, marking: Optional[Sequence[int]] = None
@@ -1532,7 +1532,7 @@ class PetriNet:
         arc_positions: Dict[Tuple[Symbol, Symbol], int] = {}
         for index, arc in enumerate(entries):
             input_path = f"{field}[{index}]"
-            source, target, weight = validation.ensure_entry_shape(arc, input_path, fields)
+            source, target, raw_weight = validation.ensure_entry_shape(arc, input_path, fields)
             self._validate_member(source, f"{input_path}[0] (source)", source_kind)
             self._validate_member(target, f"{input_path}[1] (destination)", target_kind)
 
@@ -1546,7 +1546,7 @@ class PetriNet:
 
             arc_positions[edge] = index
             arc_weights[edge] = validation.ensure_integer(
-                weight, f"{input_path}[2] ({weight_field})", minimum=1
+                raw_weight, f"{input_path}[2] ({weight_field})", minimum=1
             )
         return arc_weights
 
@@ -1560,33 +1560,41 @@ class PetriNet:
             (transition, place, weight) for (transition, place), weight in production.items()
         )
 
-        inputs: Dict[Symbol, Dict[Symbol, int]] = {transition: {} for transition in self._transitions}
-        outputs: Dict[Symbol, Dict[Symbol, int]] = {transition: {} for transition in self._transitions}
-        consumers: Dict[Symbol, Dict[Symbol, int]] = {place: {} for place in self._places}
-        producers: Dict[Symbol, Dict[Symbol, int]] = {place: {} for place in self._places}
+        inputs_in_arc_order: Dict[Symbol, Dict[Symbol, int]] = {
+            transition: {} for transition in self._transitions
+        }
+        outputs_in_arc_order: Dict[Symbol, Dict[Symbol, int]] = {
+            transition: {} for transition in self._transitions
+        }
+        consumers_in_arc_order: Dict[Symbol, Dict[Symbol, int]] = {
+            place: {} for place in self._places
+        }
+        producers_in_arc_order: Dict[Symbol, Dict[Symbol, int]] = {
+            place: {} for place in self._places
+        }
         for (place, transition), weight in consumption.items():
-            inputs[transition][place] = weight
-            consumers[place][transition] = weight
+            inputs_in_arc_order[transition][place] = weight
+            consumers_in_arc_order[place][transition] = weight
         for (transition, place), weight in production.items():
-            outputs[transition][place] = weight
-            producers[place][transition] = weight
+            outputs_in_arc_order[transition][place] = weight
+            producers_in_arc_order[place][transition] = weight
 
         # Sparse Pre/Post maps support both neighbor queries and firing.
         self._inputs = {
             transition: dict(sorted(arcs.items(), key=lambda arc: self._position_by_place[arc[0]]))
-            for transition, arcs in inputs.items()
+            for transition, arcs in inputs_in_arc_order.items()
         }
         self._outputs = {
             transition: dict(sorted(arcs.items(), key=lambda arc: self._position_by_place[arc[0]]))
-            for transition, arcs in outputs.items()
+            for transition, arcs in outputs_in_arc_order.items()
         }
         self._consumers = {
             place: dict(sorted(arcs.items(), key=lambda arc: self._position_by_transition[arc[0]]))
-            for place, arcs in consumers.items()
+            for place, arcs in consumers_in_arc_order.items()
         }
         self._producers = {
             place: tuple(sorted(arcs, key=self._position_by_transition.__getitem__))
-            for place, arcs in producers.items()
+            for place, arcs in producers_in_arc_order.items()
         }
 
     def _configure_variants(
@@ -1745,8 +1753,8 @@ class PetriNet:
 
         alphabet = validation.ensure_unique_symbols(event_alphabet, "event_alphabet")
         if epsilon in alphabet:
-            index = alphabet.index(epsilon)
-            raise ValueError(f"event_alphabet[{index}] expected a visible event, "
+            event_index = alphabet.index(epsilon)
+            raise ValueError(f"event_alphabet[{event_index}] expected a visible event, "
                              f"got {epsilon!r} reserved for silent steps")
 
         declared_events = set(alphabet)
@@ -1755,11 +1763,11 @@ class PetriNet:
                 continue
 
             if transition in label_positions:
-                index = label_positions[transition]
-                input_path = f"transition_labels[{index}][1]"
+                label_index = label_positions[transition]
+                input_path = f"transition_labels[{label_index}][1]"
             else:
-                index = self._position_by_transition[transition]
-                input_path = f"transitions[{index}] (default event)"
+                transition_index = self._position_by_transition[transition]
+                input_path = f"transitions[{transition_index}] (default event)"
             raise ValueError(f"{input_path} expected an event declared in event_alphabet, "
                              f"got {event!r}")
         return alphabet
@@ -1800,12 +1808,12 @@ class PetriNet:
         initial_marking: Optional[Sequence[int]],
         acceptance_markings: Optional[Sequence[Sequence[int]]],
     ) -> None:
-        marking = None
+        validated_initial_marking = None
         if initial_marking is not None:
-            marking = validation.ensure_marking(
+            validated_initial_marking = validation.ensure_marking(
                 initial_marking, self.places, self.capacities, "initial_marking"
             )
-        self._initial_marking = marking
+        self._initial_marking = validated_initial_marking
 
         self._acceptance_markings = None
         if acceptance_markings is None:
@@ -1816,9 +1824,9 @@ class PetriNet:
         validation.ensure_list_or_tuple(acceptance_markings, "acceptance_markings")
         self._acceptance_markings = frozenset(
             validation.ensure_marking(
-                marking, self.places, self.capacities, f"acceptance_markings[{index}]"
+                acceptance_marking, self.places, self.capacities, f"acceptance_markings[{index}]"
             )
-            for index, marking in enumerate(acceptance_markings)
+            for index, acceptance_marking in enumerate(acceptance_markings)
         )
 
     def _get_starting_marking(
@@ -1841,8 +1849,8 @@ class PetriNet:
         transition_index = self._position_by_transition[transition]
         if not all(
             marking[self._position_by_place[place]] < threshold
-            for place, target, threshold in self.inhibitors
-            if self._position_by_transition[target] == transition_index
+            for place, target_transition, threshold in self.inhibitors
+            if self._position_by_transition[target_transition] == transition_index
         ):
             return False
 
@@ -1876,16 +1884,16 @@ class PetriNet:
         if event not in self.event_alphabet:
             raise KeyError(f"{input_path} expected an event in the visible alphabet, got {event!r}")
 
-        transitions = tuple(
+        enabled_event_transitions = tuple(
             transition for transition in self._find_enabled_transitions(marking)
             if self.transition_labels[transition] == event
         )
-        if not transitions:
+        if not enabled_event_transitions:
             raise ValueError(f"{input_path} {event!r} has no enabled transitions at marking {marking!r}")
 
         consumption: Counter[Symbol] = Counter()
         production: Counter[Symbol] = Counter()
-        for transition in transitions:
+        for transition in enabled_event_transitions:
             consumption.update(self._inputs[transition])
             production.update(self._outputs[transition])
 
@@ -1894,15 +1902,16 @@ class PetriNet:
             if demand > tokens:
                 raise ValueError(
                     f"{input_path} {event!r} has a real conflict at marking {marking!r}. "
-                    f"Place {place!r} needs {demand} tokens for transitions {transitions!r}, got {tokens}"
+                    f"Place {place!r} needs {demand} tokens for transitions "
+                    f"{enabled_event_transitions!r}, got {tokens}"
                 )
 
-        candidate = [
+        candidate_marking = [
             tokens - consumption[place] + production[place]
             for place, tokens in zip(self.places, marking)
         ]
         return validation.ensure_marking(
-            candidate, self.places, self.capacities, f"{input_path} {event!r} resulting marking"
+            candidate_marking, self.places, self.capacities, f"{input_path} {event!r} resulting marking"
         )
 
     def _calculate_transition_effect(self, transition: Symbol) -> Tuple[Tuple[int, int], ...]:
@@ -1935,10 +1944,10 @@ class PetriNet:
             raise KeyError(f"{input_path} expected a declared transition, got {actual_kind} {transition!r}")
 
     def _iter_sequence_transitions(self, sequence: Iterable[Symbol]) -> Iterator[Tuple[int, Symbol]]:
-        transitions = validation.get_iterator(
+        sequence_iterator = validation.get_iterator(
             sequence, "sequence", "an iterable of transitions", excluded_types=(str, bytes)
         )
-        for position, transition in enumerate(transitions):
+        for position, transition in enumerate(sequence_iterator):
             self._check_transition(transition, f"sequence[{position}]")
             yield position, transition
 
