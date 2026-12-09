@@ -1119,7 +1119,8 @@ class PetriNet:
         Parameters
         ----------
         max_nodes : int, optional
-            Positive node budget for each stage of exact exploration.
+            Positive node budget for each stage. The exact search counts distinct
+            markings, including the initial marking. Defaults to no budget.
 
         Returns
         -------
@@ -1129,13 +1130,26 @@ class PetriNet:
 
         Raises
         ------
+        TypeError
+            The node budget is not an integer.
+        ValueError
+            The initial marking is missing, the budget is nonpositive, or a
+            priority or inhibitor net with an unbounded P/T relaxation needs a budget.
         UnboundedNetError
             The P/T net is provably unbounded.
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
+
+        Notes
+        -----
+        The same boundedness check as for the exact reachability graph runs first.
+        The breadth-first search then stops as soon as it examines a marking with
+        no enabled transitions. It returns false after the queue is exhausted.
         """
-        graph = self.build_reachability_graph(max_nodes=max_nodes)
-        return any(degree == 0 for _, degree in graph.out_degree())
+        limit = self._validate_node_limit(max_nodes)
+        initial_marking = self._get_starting_marking(operation=PetriNet.has_deadlock.__name__)
+        self._check_boundedness_for_reachability(limit)
+        return analysis.check_deadlock(initial_marking, self._generate_enabled_firings, limit)
 
     def find_home_markings(self, *, max_nodes: Optional[int] = None) -> Tuple[Marking, ...]:
         """Find markings reachable from every reachable marking.
@@ -1252,29 +1266,106 @@ class PetriNet:
                 conflicts.append((marking, place, transitions))
         return tuple(conflicts)
 
-    def is_live(self, *, max_nodes: Optional[int] = None) -> bool:
-        """Check whether all transitions are live at level L4.
+    def is_transition_live(
+        self, t: Symbol, *, level: int = 4, k: int = 2, max_nodes: Optional[int] = None
+    ) -> bool:
+        """Check whether a transition satisfies a requested liveness level.
 
         Parameters
         ----------
+        t : Symbol
+            Declared transition symbol.
+        level : int, optional
+            Liveness criterion from 0 to 4. Level 0 tests whether the transition
+            is dead. Levels 1 through 4 require at least the requested level.
+            The default is 4, which requires an eventual firing from every
+            reachable marking.
+        k : int, optional
+            Minimum number of firings in some executable sequence from M₀ for L2.
+            Must be at least two for all queries. Defaults to two.
         max_nodes : int, optional
-            Positive node budget for each stage of exact exploration.
+            Positive node budget for each stage of exact exploration. Defaults
+            to no budget.
 
         Returns
         -------
         bool
-            Whether every transition can eventually fire from every
-            reachable marking.
+            Whether the transition satisfies the requested criterion.
 
         Raises
         ------
+        TypeError
+            A transition symbol or integer argument has the wrong type.
+        KeyError
+            The symbol is not a declared transition.
+        ValueError
+            A parameter is outside its allowed range, the initial marking is
+            missing, or a priority or inhibitor net needs an explicit budget.
         UnboundedNetError
             The P/T net is provably unbounded.
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
+
+        Notes
+        -----
+        This predicate answers the requested level. ``calculate_liveness_levels``
+        reports the highest level attained by each transition for the chosen k.
+        The algorithm requires a complete, finite exact reachability graph.
+        Exceeding ``max_nodes`` leaves the result inconclusive.
         """
+        self._check_transition(t, "t")
+        level, k = self._validate_liveness_request(level, k)
         graph = self.build_reachability_graph(max_nodes=max_nodes)
-        return analysis.check_liveness(graph, self.transitions)
+        return analysis.check_liveness(graph, (t,), level=level, k=k)
+
+    def is_live(
+        self, *, level: int = 4, k: int = 2, max_nodes: Optional[int] = None
+    ) -> bool:
+        """Check whether every transition satisfies a requested liveness level.
+
+        Parameters
+        ----------
+        level : int, optional
+            Liveness criterion from 0 to 4. Level 0 requires all transitions
+            to be dead. Levels 1 through 4 require at least the requested level
+            for each transition. The default is 4, which requires an eventual
+            firing of each transition from every reachable marking.
+        k : int, optional
+            Minimum number of firings in an executable sequence from M₀ for L2.
+            Each transition can use a different sequence. Must be at least two
+            for all queries. Defaults to two.
+        max_nodes : int, optional
+            Positive node budget for each stage of exact exploration. Defaults
+            to no budget.
+
+        Returns
+        -------
+        bool
+            Whether every transition satisfies the criterion. True for a marked
+            net with no transitions.
+
+        Raises
+        ------
+        TypeError
+            An integer argument has the wrong type.
+        ValueError
+            A parameter is outside its allowed range, the initial marking is
+            missing, or a priority or inhibitor net needs an explicit budget.
+        UnboundedNetError
+            The P/T net is provably unbounded.
+        AnalysisLimitError
+            The node budget was exceeded and the result is inconclusive.
+
+        Notes
+        -----
+        This predicate answers the requested level. ``calculate_liveness_levels``
+        reports the highest level attained by each transition for the chosen k.
+        The algorithm requires a complete, finite exact reachability graph.
+        Exceeding ``max_nodes`` leaves the result inconclusive.
+        """
+        level, k = self._validate_liveness_request(level, k)
+        graph = self.build_reachability_graph(max_nodes=max_nodes)
+        return analysis.check_liveness(graph, self.transitions, level=level, k=k)
 
     def calculate_liveness_levels(
         self, *, k: int = 2, max_nodes: Optional[int] = None
@@ -1299,6 +1390,13 @@ class PetriNet:
             The P/T net is provably unbounded.
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
+
+        Notes
+        -----
+        The levels are reported for the chosen k. Use ``is_transition_live`` or
+        ``is_live`` to test a requested level for a transition or the whole net.
+        The algorithm requires a complete, finite exact reachability graph.
+        Exceeding ``max_nodes`` leaves the result inconclusive.
         """
         k = validation.ensure_integer(k, "k", minimum=2)
         return analysis.calculate_liveness_levels(
@@ -2011,6 +2109,13 @@ class PetriNet:
     @staticmethod
     def _validate_node_limit(max_nodes: Optional[int]) -> Optional[int]:
         return None if max_nodes is None else validation.ensure_integer(max_nodes, "max_nodes", minimum=1)
+
+    @staticmethod
+    def _validate_liveness_request(level: int, k: int) -> Tuple[int, int]:
+        level = validation.ensure_integer(level, "level", minimum=0)
+        if level > 4:
+            raise ValueError(f"level must be at most 4, got {level!r}")
+        return level, validation.ensure_integer(k, "k", minimum=2)
 
     def _get_covering_markings(self, max_nodes: Optional[int]) -> Iterable[CoveringMarking]:
         if self.priorities or self.inhibitors:

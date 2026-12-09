@@ -148,6 +148,28 @@ def build_coverability_graph(tree: nx.DiGraph) -> nx.MultiDiGraph:
     return graph
 
 
+def check_deadlock(
+    initial_marking: Marking,
+    iter_firings: Callable[[Marking], Iterable[Tuple[Symbol, Marking]]],
+    max_nodes: Optional[int],
+) -> bool:
+    """Search concrete markings in breadth-first order for a marking with no firings."""
+    discovered = {initial_marking}
+    pending_markings = deque([initial_marking])
+    while pending_markings:
+        marking = pending_markings.popleft()
+        has_enabled_transition = False
+        for _, successor_marking in iter_firings(marking):
+            has_enabled_transition = True
+            if successor_marking not in discovered:
+                _check_node_budget(len(discovered), max_nodes, AnalysisStage.REACHABILITY_GRAPH)
+                discovered.add(successor_marking)
+                pending_markings.append(successor_marking)
+        if not has_enabled_transition:
+            return True
+    return False
+
+
 def can_each_marking_reach_a_target(graph: nx.DiGraph, targets: Iterable[Marking]) -> bool:
     """Check whether every marking can reach at least one target marking."""
     reached = set(targets)
@@ -161,9 +183,19 @@ def can_each_marking_reach_a_target(graph: nx.DiGraph, targets: Iterable[Marking
     return len(reached) == len(graph)
 
 
-def check_liveness(graph: nx.MultiDiGraph, transitions: Iterable[Symbol]) -> bool:
-    """Check whether every transition is live in the reachability graph."""
+def check_liveness(
+    graph: nx.MultiDiGraph, transitions: Iterable[Symbol], *, level: int, k: int
+) -> bool:
+    """Check the requested liveness criterion for the given transitions."""
+    if level in (2, 3):
+        levels = calculate_liveness_levels(graph, transitions, k)
+        return all(highest_level >= level for highest_level in levels.values())
+
     edges_by_transition = _group_edges_by_transition(graph, transitions)
+    if level == 0:
+        return not any(edges_by_transition.values())
+    if level == 1:
+        return all(edges_by_transition.values())
     return all(_is_transition_live(graph, edges) for edges in edges_by_transition.values())
 
 
@@ -265,7 +297,8 @@ def _group_edges_by_transition(
 ) -> Dict[Symbol, List[Tuple[Marking, Marking]]]:
     edges: Dict[Symbol, List[Tuple[Marking, Marking]]] = {transition: [] for transition in transitions}
     for source, target, transition in graph.edges(keys=True):
-        edges[transition].append((source, target))
+        if transition in edges:
+            edges[transition].append((source, target))
     return edges
 
 
