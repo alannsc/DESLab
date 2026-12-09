@@ -80,7 +80,10 @@ N = PN(P, T, pre, post, [1, 0],
        drawing_labels={ready: r'p_{\mathrm{ready}}', start: r'\tau_1'})
 
 assert N.fire(start) == (0, 1)
+assert N.fire() == (0, 1)
 assert N.fire_by_sequence([start, finish]) == (1, 0)
+assert N.fire_by_event(started) == (0, 1)
+assert N.fire_by_event_sequence([started, finished]) == (1, 0)
 assert N.fire_by_vector([1, 1], check_executability=True) == (1, 0)
 assert N.get_neighbors(start) == ((ready,), (busy,))
 assert N.get_observed_word([start, finish]) == (started, finished)
@@ -92,7 +95,9 @@ Declare place, transition, and event names with `syms()`, as in the automaton ex
 
 An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities.
 
-`fire()`, `fire_by_sequence()`, and `fire_by_vector()` start from M₀ by default. Pass `marking` to choose another starting marking M. A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
+Firing starts from M₀ by default. Pass `marking` to choose another starting marking M. `fire(t)` fires one specified transition. With `t` omitted, `fire()` selects the first enabled transition in declaration order after applying the net rules, including priorities. It raises `ValueError` if none is enabled. `fire_by_sequence()` takes transition symbols and fires them one at a time.
+
+A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
 The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` reports each shared input place and its outgoing transitions. `get_effective_conflicts()` checks their joint token demand at a marking. `get_real_conflicts(hypothesis=1)` checks joint demand within each group sharing a visible label. With `hypothesis=2`, it checks for enabled transitions in a group with the same label, including the silent label.
 
@@ -107,6 +112,35 @@ Use `drawing_labels` to customize the drawing labels. It takes the same format a
 For nets with place capacities, `net.build_net_with_complementary_places()` returns a P/T net and a dictionary mapping each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
 
 `net.build_net_without_priorities_or_inhibitors()` returns the underlying P/T net with the same markings, labels, and alphabet. Removing either variant can enable additional firings. A net without priorities or inhibitor arcs is returned as is.
+
+### Fire by visible event
+
+`fire_by_event(event)` fires each enabled transition with that visible label once, all in the same step. The group is determined from the starting marking. Under hypothesis 1 in Barcelos's *Introdução a redes de Petri* (slide 53/67, PDF page 55), a real conflict occurs when a place has fewer tokens than the group jointly needs. The method checks the total input demand before applying the group's consumption and production. It also checks the resulting capacities.
+
+`fire_by_event_sequence(events)` determines a new group at each step and returns the final marking. An empty sequence returns the starting marking. An event outside the visible alphabet, including `epsilon`, raises `KeyError`. An event with no enabled transition, a real conflict, or a capacity violation raises `ValueError`. An event step error includes its zero-based position.
+
+```python
+from deslab import PetriNet as PN
+from deslab import syms
+
+syms('stock done left right batch')
+N = PN(
+    [stock, done], [left, right],
+    [(stock, left, 1), (stock, right, 1)],
+    [(left, done, 1), (right, done, 1)],
+    [2, 0], transition_labels=[(left, batch), (right, batch)],
+)
+assert N.fire_by_event(batch) == (0, 2)
+assert N.get_enabled_transitions(marking=[1, 0]) == (left, right)
+try:
+    N.fire_by_event(batch, marking=[1, 0])
+except ValueError as error:
+    assert 'real conflict' in str(error)
+else:
+    raise AssertionError('Expected a real conflict over the single token')
+```
+
+Reachability and automaton conversion use individual transition firings. To project a sequence of transition symbols onto observed events, use `get_observed_word()`.
 
 ### Draw reachable and covering markings
 

@@ -410,13 +410,16 @@ class PetriNet:
         marking = self._get_starting_marking(marking)
         return self._find_enabled_transitions(marking)
 
-    def fire(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> Marking:
-        """Fire a transition and return the resulting marking.
+    def fire(
+        self, t: Optional[Symbol] = None, marking: Optional[Sequence[int]] = None
+    ) -> Marking:
+        """Fire one transition and return the resulting marking.
 
         Parameters
         ----------
-        t : Symbol
-            The transition to fire from M.
+        t : Symbol, optional
+            The transition to fire from M. Defaults to the first enabled
+            transition in declaration order, after applying the net rules.
         marking : sequence of int, optional
             Starting marking M as token counts in place order. Defaults to M₀.
 
@@ -432,18 +435,25 @@ class PetriNet:
         KeyError
             The transition symbol is unknown.
         ValueError
-            A required marking is missing or the marking is invalid.
+            A required marking is missing, the marking is invalid, or no
+            transition is enabled when t is omitted.
         TransitionNotEnabledError
-            The transition cannot fire at the starting marking.
+            The specified transition cannot fire at the starting marking.
 
         Notes
         -----
         The initial marking and the supplied marking are unchanged by firing.
         """
         marking = self._get_starting_marking(marking)
-        self._check_transition(t, "t")
-        if not self._is_transition_enabled(t, marking):
-            raise TransitionNotEnabledError(t, marking)
+        if t is None:
+            enabled = self._find_enabled_transitions(marking)
+            if not enabled:
+                raise ValueError(f"fire() found no enabled transitions at marking {marking!r}")
+            t = enabled[0]
+        else:
+            self._check_transition(t, "t")
+            if not self._is_transition_enabled(t, marking):
+                raise TransitionNotEnabledError(t, marking)
         return self._compute_successor(t, marking)
 
     def fire_by_sequence(
@@ -481,6 +491,84 @@ class PetriNet:
             if not self._is_transition_enabled(transition, marking):
                 raise TransitionNotEnabledError(transition, marking, position)
             marking = self._compute_successor(transition, marking)
+        return marking
+
+    def fire_by_event(
+        self, event: Symbol, marking: Optional[Sequence[int]] = None
+    ) -> Marking:
+        """Fire together all enabled transitions labeled with one visible event.
+
+        Parameters
+        ----------
+        event : Symbol
+            A visible event in the net's alphabet Σ.
+        marking : sequence of int, optional
+            Starting marking M as token counts in place order. Defaults to M₀.
+
+        Returns
+        -------
+        successor marking M'
+            The marking after each transition in the group fires once.
+
+        Raises
+        ------
+        TypeError
+            The event is not a string, or the marking has an incompatible type.
+        KeyError
+            The event is outside the visible alphabet, which excludes epsilon.
+        ValueError
+            A starting marking is missing or invalid, the event has no enabled
+            transition, the group needs more input tokens than are available,
+            or its resulting marking exceeds a place capacity.
+
+        Notes
+        -----
+        The group is chosen at the starting marking using the net's enabling
+        rules. All input weights are checked together before applying the
+        group's production, as in hypothesis 1 for real conflicts.
+        """
+        marking = self._get_starting_marking(marking, operation=PetriNet.fire_by_event.__name__)
+        return self._fire_event(event, marking, "event")
+
+    def fire_by_event_sequence(
+        self, events: Iterable[Symbol], marking: Optional[Sequence[int]] = None
+    ) -> Marking:
+        """Apply visible events in order, firing one group per event.
+
+        Parameters
+        ----------
+        events : iterable of Symbol
+            A list, tuple or other iterable of visible event symbols in Σ.
+        marking : sequence of int, optional
+            Starting marking M as token counts in place order. Defaults to M₀.
+
+        Returns
+        -------
+        final marking M'
+            The marking after the last event. An empty sequence returns M.
+
+        Raises
+        ------
+        TypeError
+            The events argument is a string, bytes, or is not iterable, a step
+            is not a string, or the starting marking has an incompatible type.
+        KeyError
+            A step names an event outside the visible alphabet.
+        ValueError
+            The starting marking is missing or invalid, or an event step has
+            no enabled transition, a real conflict, or a capacity violation.
+
+        Notes
+        -----
+        The group for each event is selected at the previous step's marking.
+        Errors in a step identify its zero-based position in events.
+        """
+        marking = self._get_starting_marking(marking, operation=PetriNet.fire_by_event_sequence.__name__)
+        event_iterator = validation.get_iterator(
+            events, "events", "an iterable of events", excluded_types=(str, bytes)
+        )
+        for position, event in enumerate(event_iterator):
+            marking = self._fire_event(event, marking, f"events[{position}]")
         return marking
 
     def fire_by_vector(
@@ -1781,6 +1869,40 @@ class PetriNet:
         return tuple(
             transition for transition in locally_enabled
             if locally_enabled_set.isdisjoint(self._higher.get(transition, ()))
+        )
+
+    def _fire_event(self, event: Symbol, marking: Marking, input_path: str) -> Marking:
+        validation.ensure_symbol(event, input_path)
+        if event not in self.event_alphabet:
+            raise KeyError(f"{input_path} expected an event in the visible alphabet, got {event!r}")
+
+        transitions = tuple(
+            transition for transition in self._find_enabled_transitions(marking)
+            if self.transition_labels[transition] == event
+        )
+        if not transitions:
+            raise ValueError(f"{input_path} {event!r} has no enabled transitions at marking {marking!r}")
+
+        consumption: Counter[Symbol] = Counter()
+        production: Counter[Symbol] = Counter()
+        for transition in transitions:
+            consumption.update(self._inputs[transition])
+            production.update(self._outputs[transition])
+
+        for place, tokens in zip(self.places, marking):
+            demand = consumption[place]
+            if demand > tokens:
+                raise ValueError(
+                    f"{input_path} {event!r} has a real conflict at marking {marking!r}. "
+                    f"Place {place!r} needs {demand} tokens for transitions {transitions!r}, got {tokens}"
+                )
+
+        candidate = [
+            tokens - consumption[place] + production[place]
+            for place, tokens in zip(self.places, marking)
+        ]
+        return validation.ensure_marking(
+            candidate, self.places, self.capacities, f"{input_path} {event!r} resulting marking"
         )
 
     def _calculate_transition_effect(self, transition: Symbol) -> Tuple[Tuple[int, int], ...]:
