@@ -6,6 +6,7 @@
 
 #import  deslab
 import subprocess
+from deslab.src import validation as _validation
 from deslab.src.exceptions import deslabError
 from deslab.src.def_const import *
 import networkx as nx
@@ -17,6 +18,9 @@ from pathlib import Path
 import shutil
 import tempfile
 from deslab.graphics.config import (
+    DEFAULT_DRAW_MODE as _DEFAULT_DRAW_MODE,
+    FIGURE_STYLE as _FIGURE_STYLE,
+    NATIVE_DRAW_MODE as _NATIVE_DRAW_MODE,
     _render_lock, get_draw_mode, use_native_draw, use_default_draw,
 )
 from deslab.graphics.portable_tex import compile_pdf as _compile_portable_pdf
@@ -39,6 +43,7 @@ TEXPAGEOUT          =  'TexOutput.tex'
 WORKING             =  'working'
 OUTPUT              =  'output'
 TEXFILES            =  'texfiles'
+MAX_AUTOMATON_DRAW_STATES = 100
 patternDim =re.compile(r'\\node \(\w\d+\) at \((?P<coordX>\d+\.?\d*)pt,(?P<coordY>\d+\.?\d*)pt\)')
 dir_path = {WORKING:'', OUTPUT:'',TEXFILES:''}
 _draw_lock = _render_lock
@@ -441,7 +446,7 @@ EMPTY_AUTOMATON = r"""\tikzset{every initial by arrow/.style=
 
 COLOR_TEMPLATE = ''
 PREAMBLE_DIC = {'beamer': BEAMER_TEMPLATE,
-                'figure': FIGURE_TEMPLATE,
+                _FIGURE_STYLE: FIGURE_TEMPLATE,
                 'figurecolor': FIGURE_TEMPLATE}
 
 global fig_counter, window_counter 
@@ -705,7 +710,7 @@ def automaton2tikfig(automaton):
     fileObj.write(auto_dotfile)
     fileObj.close()
     adjust_label_dot(file)
-    if get_draw_mode() == 'native':
+    if get_draw_mode() == _NATIVE_DRAW_MODE:
         command = [program, '-Txdot', file]
         try:
             xdot = check_output(command, cwd=dir_path[WORKING], stderr=subprocess.PIPE)
@@ -736,7 +741,7 @@ def tex2pdf(tex_filename) :
     global window_counter
     window_counter += 1    
     pdf_outputname = 'Figure-'+str(window_counter)+str(fig_counter)
-    if get_draw_mode() == 'default':
+    if get_draw_mode() == _DEFAULT_DRAW_MODE:
         _compile_portable_pdf(Path(dir_path[WORKING]) / tex_filename,
                               Path(dir_path[OUTPUT]) / (pdf_outputname + '.pdf'))
         return pdf_outputname + '.pdf'
@@ -817,7 +822,7 @@ line width =0.075pt}}
         figure_texcode = init_tex + tikz_code + '\\end{tikzpicture}} \n \\end{center} \n \\end{frame}'
         
         
-    elif style == 'figure':
+    elif style == _FIGURE_STYLE:
         size = determine_size(tikz_code, nodes)
         init_tex = r"""        
 \tikzset{unobs_edge arrow/.style={->, >=deslab, dash pattern=on 0.1pt off 0.15pt, draw = %s,
@@ -875,8 +880,12 @@ def openviewer(filepdf):
 
 
       
-def draw(*automatavars, save_file=False, output=None, show=True):
-    """Export an automaton PDF, optionally opening it with the system viewer.
+def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
+    """Export an automaton or Petri net PDF, optionally opening the viewer.
+
+    For a single Petri net, ``marking`` gives token counts in place order and
+    must respect the declared capacities. If omitted, the drawing uses the
+    initial marking, or shows the structure without tokens when none was set.
 
     ``output`` selects the PDF destination; by default it is saved in the current
     directory. ``show=False`` supports notebooks, CI and machines without a GUI.
@@ -886,13 +895,24 @@ def draw(*automatavars, save_file=False, output=None, show=True):
     """
     if not automatavars:
         raise deslabError('Pass at least one automaton to draw')
+    # PetriNet's drawing adapter imports draw from this module.
+    from deslab.src.petri import PetriNet
+
+    petri = isinstance(automatavars[0], PetriNet)
+    if petri and len(automatavars) != 1:
+        raise TypeError('Draw one Petri net at a time')
+    if marking is not None and not petri:
+        raise TypeError('marking is only available when drawing a Petri net')
     # The legacy converter and figure counters are shared; serialize draw calls
     # while isolating every invocation's temporary files and restoring helpers.
     with _draw_lock, tempfile.TemporaryDirectory(prefix='deslab-draw-') as workspace:
         previous_paths = dir_path.copy()
         try:
             setupdir(workspace)
-            pdf_name = _draw_document(automatavars, save_file)
+            if petri:
+                pdf_name = _draw_petri(automatavars[0], marking, save_file)
+            else:
+                pdf_name = _draw_document(automatavars, save_file)
             destination = Path(output) if output is not None else Path.cwd() / pdf_name
             destination = destination.expanduser().resolve()
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -905,6 +925,23 @@ def draw(*automatavars, save_file=False, output=None, show=True):
         finally:
             dir_path.clear()
             dir_path.update(previous_paths)
+
+
+def _draw_petri(net, marking, save_file):
+    from deslab.graphics.petri_drawing import petri_document
+
+    global fig_counter
+    fig_counter = 1
+    if marking is None:
+        marking = net.initial_marking
+    else:
+        marking = _validation.ensure_marking(marking, net.places, net.capacities, "marking")
+    document = petri_document(net, marking, dir_path[WORKING])
+    tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
+    tex_file.write_text(document, encoding="utf-8")
+    if save_file:
+        Path("Figure.tex").write_text(document, encoding="utf-8")
+    return tex2pdf(TEXPAGEOUT)
 
 
 def _draw_document(automatavars, save_file):
@@ -942,7 +979,7 @@ def _draw_document(automatavars, save_file):
     # we generate the latex code for every automata passed to draw function 
     for automaton in AutomataList: 
         #in the case of a large automata we avoid rendering
-        if len(automaton.X)>100:
+        if len(automaton.X) > MAX_AUTOMATON_DRAW_STATES:
             print("Automaton ",automaton.name," : Current version of DESlab supports drawings up to 100 states.\n Try the method tmx of the automaton or the function save to get the transition matrix of the automaton.")
             #continue
         else:

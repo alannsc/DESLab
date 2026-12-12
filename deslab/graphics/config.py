@@ -6,8 +6,12 @@ import threading
 from deslab.src.exceptions import deslabError
 
 
+DEFAULT_DRAW_MODE = 'default'
+NATIVE_DRAW_MODE = 'native'
+FIGURE_STYLE = 'figure'
+
 _render_lock = threading.RLock()
-_mode = 'default'
+_mode = DEFAULT_DRAW_MODE
 
 
 def get_draw_mode():
@@ -24,11 +28,11 @@ def use_native_draw():
             raise deslabError('Native rendering requires executable commands on PATH: '
                               + ', '.join(missing) + '. See the native installation '
                               'instructions in README.md.')
-        _mode = 'native'
+        _mode = NATIVE_DRAW_MODE
 
 
 def use_default_draw():
     """Use the Graphviz and TeX engines installed with DESlab (the default)."""
     global _mode
     with _render_lock:
-        _mode = 'default'
+        _mode = DEFAULT_DRAW_MODE

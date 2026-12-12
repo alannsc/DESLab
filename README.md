@@ -1,6 +1,6 @@
 # DESLab
 
-A Python library for discrete event systems modeled as automata, with language operations, supervisory control, diagnosis, and opacity analysis.
+A Python library for discrete event systems modeled as automata or Petri nets, with language operations, supervisory control, diagnosis, and opacity analysis for automata and firing and marking analysis for Petri nets.
 
 ## Installation
 
@@ -61,7 +61,101 @@ Using the same automaton, save a color version without opening the PDF viewer:
 draw(G1, 'figurecolor', output='G1.pdf', show=False)
 ```
 
-`output` sets the PDF destination. By default, `draw()` opens the generated file. Available styles are `figure`, `figurecolor`, and `beamer`. Use `save_file=True` to also save the `Figure.tex` file.
+`output` sets the PDF destination. By default, `draw()` opens the generated file. The automaton styles are `figure`, `figurecolor`, and `beamer`. Use `save_file=True` to also save the `Figure.tex` file.
+
+### Create and draw a Petri net
+
+```python
+from deslab import PetriNet as PN
+from deslab import draw, syms
+
+syms('ready busy start finish started finished')
+P = [ready, busy]
+T = [start, finish]
+pre = [(ready, start, 1), (busy, finish, 1)]
+post = [(start, busy, 1), (finish, ready, 1)]
+N = PN(P, T, pre, post, [1, 0],
+       transition_labels=[(start, started), (finish, finished)],
+       event_alphabet=[started, finished], acceptance_markings=[[1, 0]],
+       drawing_labels={ready: r'p_{\mathrm{ready}}', start: r'\tau_1'})
+
+assert N.fire(start) == (0, 1)
+assert N.fire() == (0, 1)
+assert N.fire_by_sequence([start, finish]) == (1, 0)
+assert N.fire_by_event(started) == (0, 1)
+assert N.fire_by_event_sequence([started, finished]) == (1, 0)
+assert N.fire_by_vector([1, 1], check_executability=True) == (1, 0)
+assert N.get_neighbors(start) == ((ready,), (busy,))
+assert N.get_observed_word([start, finish]) == (started, finished)
+assert N.is_safe() and N.is_live()
+draw(N, output='N.pdf', show=False)
+```
+
+Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations.
+
+An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities.
+
+Firing starts from M₀ by default. Pass `marking` to choose another starting marking M. `fire(t)` fires one specified transition. With `t` omitted, `fire()` selects the first enabled transition in declaration order after applying the net rules, including priorities. It raises `ValueError` if none is enabled. `fire_by_sequence()` takes transition symbols and fires them one at a time.
+
+A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
+
+The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` reports each shared input place and its outgoing transitions. `get_effective_conflicts()` checks their joint token demand at a marking. `get_real_conflicts(hypothesis=1)` checks joint demand within each group sharing a visible label. With `hypothesis=2`, it checks for enabled transitions in a group with the same label, including the silent label.
+
+`transition_labels` defines the labeling function ℓ, which assigns each transition a visible event in `event_alphabet` (Σ) or the silent label `epsilon` (ε). `get_observed_word()` projects a transition sequence onto its visible events. `is_lambda_free()` checks whether every transition has a visible label. `acceptance_markings` defines the acceptance set Xₘ, the markings in which a run accepts the word it produced.
+
+`G1.to_petri_net()` converts a finite automaton with textual event symbols to a Petri net with the same generated and marked languages. The places reuse state names, with unique text names for composite states. Each automaton arc becomes a distinctly named transition such as `t1`, carrying the original event symbol.
+
+Draw one Petri net per `draw()` call. Use `draw(N, marking=[0, 1], show=False)` to show a different marking. By default, the drawing shows the initial marking, or the net structure without tokens when no initial marking is defined. Transitions are solid black vertical bars and standard places are circles of the same outer height. Solid arrows have filled, notched heads. Labels are centered below the symbols. A single letter with digits, such as `p1` or `t_2`, is set in Computer Modern math italic with the digits in subscript. Tokens appear inside places.
+
+Use `drawing_labels` to customize the drawing labels. It takes the same format as `fsa`'s `table` argument, a dictionary or a list of `(symbol, label)` pairs. Write LaTeX math expressions without dollar delimiters. Omitted symbols use their default presentation. The labels apply to places and transitions in the net and to transition occurrences in marking diagrams. `transition_labels` supplies the event associated with each firing.
+
+For nets with place capacities, `net.build_net_with_complementary_places()` returns a P/T net and a dictionary mapping each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
+
+`net.build_net_without_priorities_or_inhibitors()` returns the underlying P/T net with the same markings, labels, and alphabet. Removing either variant can enable additional firings. A net without priorities or inhibitor arcs is returned as is.
+
+### Fire by visible event
+
+`fire_by_event(event)` fires each enabled transition with that visible label once, all in the same step. The group is determined from the starting marking. Under hypothesis 1 in Barcelos's *Introdução a redes de Petri* (slide 53/67, PDF page 55), a real conflict occurs when a place has fewer tokens than the group jointly needs. The method checks the total input demand before applying the group's consumption and production. It also checks the resulting capacities.
+
+`fire_by_event_sequence(events)` determines a new group at each step and returns the final marking. An empty sequence returns the starting marking. An event outside the visible alphabet, including `epsilon`, raises `KeyError`. An event with no enabled transition, a real conflict, or a capacity violation raises `ValueError`. An event step error includes its zero-based position.
+
+```python
+from deslab import PetriNet as PN
+from deslab import syms
+
+syms('stock done left right batch')
+N = PN(
+    [stock, done], [left, right],
+    [(stock, left, 1), (stock, right, 1)],
+    [(left, done, 1), (right, done, 1)],
+    [2, 0], transition_labels=[(left, batch), (right, batch)],
+)
+assert N.fire_by_event(batch) == (0, 2)
+assert N.get_enabled_transitions(marking=[1, 0]) == (left, right)
+try:
+    N.fire_by_event(batch, marking=[1, 0])
+except ValueError as error:
+    assert 'real conflict' in str(error)
+else:
+    raise AssertionError('Expected a real conflict over the single token')
+```
+
+Reachability and automaton conversion use individual transition firings. To project a sequence of transition symbols onto observed events, use `get_observed_word()`.
+
+### Draw reachable and covering markings
+
+```python
+N.draw_reachability_graph(output='N-reachability-graph.pdf', show=False)
+N.draw_reachability_tree(output='N-reachability-tree.pdf', show=False)
+N.draw_coverability_tree(output='N-coverability-tree.pdf', show=False)
+N.draw_coverability_graph(output='N-coverability-graph.pdf', show=False)
+```
+
+The reachability graph has one node per reachable marking. The trees retain separate occurrences and mark repeated leaves with an asterisk. For a marked P/T net, including one with capacities, `build_coverability_tree()` can use `OMEGA` to represent a token count that can grow without bound. The coverability graph merges nodes with equal marking vectors. It coincides with the reachability graph for bounded P/T nets. Use `build_reachability_graph()`, `build_reachability_tree()`, or `build_coverability_tree()` to inspect the corresponding structures in Python.
+
+`has_deadlock()` checks the exact reachability graph for a reachable marking with no enabled transitions. A terminal acceptance marking also counts as a deadlock.
+
+The exact marking graph and its behavioral analyses require a finite reachable set. Capacity, priorities, and inhibitor arcs are supplied separately via `capacities`, `priorities`, and `inhibitors`. Priority and inhibitor nets use exact exploration with a bounded P/T relaxation or an explicit `max_nodes` budget. Their coverability tree uses the finite exact markings when exploration completes. Exceeding the exploration budget raises `AnalysisLimitError`. PDF export for these structures supports up to 100 nodes.
 
 ## Compatibility with older Python versions and the previous setup
 

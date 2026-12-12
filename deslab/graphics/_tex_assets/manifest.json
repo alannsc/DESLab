@@ -13,10 +13,11 @@
       "sha256": "fd7b19842b2d465149051f091f2e80fdec08f200e4ff90bf0ac169e8ab207b23"
     },
     "resources.zip": {
-      "size": 10807431,
-      "sha256": "4a72d4d6d59b9de481c3d3b760d3e9767e76b27bbcee9f42ae574d510c66fc9f"
+      "size": 11160751,
+      "sha256": "d2cb02d5a13e0059a650de73de40417566a151d40d3175f8535c92ef5455f36f"
     }
   },
-  "resource_count": 513,
-  "resource_bytes": 42393088
+  "resource_count": 524,
+  "resource_bytes": 42778089,
+  "supplementary_fonts": "Computer Modern Type 1 outlines (AMSFonts), Latin Modern italic and associated TeX metrics from TeX Live for Petri net labels"
 }

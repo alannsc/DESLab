@@ -6,6 +6,8 @@
 from deslab.src.exceptions import *
 import  networkx as nx
 import copy
+from deslab.src import symbols
+from deslab.src import validation as _validation
 from deslab.src.def_const import *
 from deslab.graphics.drawing import graphic
 
@@ -549,6 +551,90 @@ class fsa:
         active_events = self.gammaDict[state]       
         return active_events
             
+    def to_petri_net(self):
+        """Convert this finite automaton to a language-equivalent Petri net.
+
+        Returns
+        -------
+        PetriNet
+            A new net with the same generated and marked languages. The net
+            has one token, one place per state and one transition per automaton
+            arc. If there are several initial states, a separate place holds
+            the initial token and silent transitions let it choose a state.
+
+        Raises
+        ------
+        TypeError
+            An event in Sigma is not a textual DESLab symbol.
+        ValueError
+            The automaton is empty or refers to undeclared states or events.
+
+        Notes
+        -----
+        The conversion preserves nondeterministic choices and silent arcs.
+        Places keep their state names, using distinct text names for composite
+        states. Arcs get distinct transition symbols such as ``t1`` and ``t2``.
+        State drawing labels in the automaton table are copied to their places.
+        Each marked state in ``Xm`` contributes a marking to Xₘ with one token
+        in the place for that state.
+        """
+        if not isinstance(self, fsa):
+            raise TypeError(f"to_petri_net expects a finite automaton (fsa), got {type(self).__name__}")
+        if self.empty:
+            raise ValueError("Cannot convert the empty fsa")
+        states = tuple(self.X)
+        state_set = set(states)
+        initials, marked = set(self.X0), set(self.Xm)
+        if not initials or not initials <= state_set or not marked <= state_set:
+            raise ValueError("Automaton initial and marked states must belong to its state set")
+        alphabet = _validation.ensure_unique_symbols(tuple(self.Sigma), "Sigma")
+        events = set(alphabet)
+
+        # Reserve existing state names before naming composite states and auxiliary nodes.
+        place = {q: q for q in states if isinstance(q, str)}
+        used_symbols = {q for q in place}
+
+        for q in states:
+            if q not in place:
+                place[q] = symbols.allocate_unique_symbol(str(q), used_symbols)
+        places = [place[q] for q in states]
+        transitions, pre, post, labels = [], [], [], []
+        number = 1
+        for q, a, r in self.transitions():
+            if q not in state_set or r not in state_set or a not in events:
+                raise ValueError(f"Automaton arc outside its states or alphabet: {(q, a, r)!r}")
+            while f"t{number}" in used_symbols:
+                number += 1
+            t = f"t{number}"
+            used_symbols.add(t)
+            number += 1
+            transitions.append(t)
+            pre.append((place[q], t, 1))
+            post.append((t, place[r], 1))
+            labels.append((t, a))
+
+        if len(initials) == 1:
+            initial_place = place[next(iter(initials))]
+        else:
+            initial_place = symbols.allocate_unique_symbol("initial choice", used_symbols)
+            places.append(initial_place)
+            for q in states:
+                if q in initials:
+                    t = symbols.allocate_unique_symbol(f"choose {place[q]}", used_symbols)
+                    transitions.append(t)
+                    pre.append((initial_place, t, 1))
+                    post.append((t, place[q], 1))
+                    labels.append((t, epsilon))
+
+        return PetriNet(
+            places, transitions, pre, post,
+            [int(p == initial_place) for p in places],
+            transition_labels=labels, event_alphabet=[a for a in alphabet if a != epsilon],
+            acceptance_markings=[[int(p == place[q]) for p in places] for q in states if q in marked],
+            name=None if self.name is None else str(self.name),
+            drawing_labels={place[q]: self.symDict[q] for q in states if q in self.symDict},
+        )
+
     def renamevents(self,mapping):
         from deslab.src.structure import renamevents
         return renamevents(self,mapping)
@@ -1007,9 +1093,6 @@ def create_table(X, Sigma, table):
     return sym_dict   
 
 
-
-
-
-
-
+# PetriNet's drawing adapter imports fsa, so load PetriNet after defining fsa.
+from deslab.src.petri import PetriNet
 
