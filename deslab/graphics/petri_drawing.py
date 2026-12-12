@@ -10,7 +10,7 @@ import pydot
 from deslab.graphics.config import FIGURE_STYLE, NATIVE_DRAW_MODE, get_draw_mode
 from deslab.graphics.drawing import MAX_AUTOMATON_DRAW_STATES, draw
 from deslab.graphics.working.dot2tex_deslab import escape_texchars
-from deslab.src import automatadefs as _automatadefs
+from deslab.src.automatadefs import fsa
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import deslabError
 from deslab.src.petri_analysis import OMEGA
@@ -107,9 +107,8 @@ def draw_marking_structure(net, graph, name, *, output, show):
             table.append((event, label))
 
     # A declared but unused event keeps an isolated root representable in fsa.
-    # Look up fsa here because automatadefs also imports PetriNet.
-    automaton = _automatadefs.fsa(list(states.values()), sorted(events) or ["unused"], edges,
-                                 [states[root]], marked, table=table, name=name)
+    automaton = fsa(list(states.values()), sorted(events) or ["unused"], edges,
+                    [states[root]], marked, table=table, name=name)
     return draw(automaton, FIGURE_STYLE, output=output, show=show)
 
 

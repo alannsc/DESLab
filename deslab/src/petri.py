@@ -17,7 +17,7 @@ from deslab.src.def_const import epsilon
 from deslab.src.exceptions import TransitionNotEnabledError, UnboundedNetError
 from deslab.src.petri_analysis import CoveringMarking, Marking
 from deslab.src.petri_constants import AnalysisStage, ArcKind, NodeKind
-from deslab.src.symbols import Symbol, reserve_symbol
+from deslab.src.symbols import Symbol, allocate_unique_symbol
 
 
 _Arc = Tuple[Symbol, Symbol, int]
@@ -2096,7 +2096,7 @@ class PetriNet:
         used_symbols = set(self.places) | set(self.transitions)
         complementary_places = {}
         for place, _ in self.capacities:
-            complementary_places[place] = reserve_symbol(f"{place}_free", used_symbols)
+            complementary_places[place] = allocate_unique_symbol(f"{place}_free", used_symbols)
         return complementary_places
 
     @staticmethod

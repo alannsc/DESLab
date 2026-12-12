@@ -5,8 +5,8 @@ from typing import Set
 Symbol = str
 
 
-def reserve_symbol(base: Symbol, used_symbols: Set[Symbol]) -> Symbol:
-    """Add and return the first available name: base, base_2, base_3, etc."""
+def allocate_unique_symbol(base: Symbol, used_symbols: Set[Symbol]) -> Symbol:
+    """Reserve and return the first free name in the sequence base, base_2, base_3."""
     symbol = base
     suffix = 2
     while symbol in used_symbols:

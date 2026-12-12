@@ -6,11 +6,10 @@
 from deslab.src.exceptions import *
 import  networkx as nx
 import copy
+from deslab.src import symbols
 from deslab.src import validation as _validation
 from deslab.src.def_const import *
 from deslab.graphics.drawing import graphic
-from deslab.src.petri import PetriNet as _PetriNet
-from deslab.src.symbols import reserve_symbol as _reserve_symbol
 
 __author__ = """\n""".join(['Leonardo Bermeo (lbermeoc@unal.edu.co)',
                             'Joao Carlos Basilio (basilio@poli.ufrj.br)'])
@@ -597,7 +596,7 @@ class fsa:
 
         for q in states:
             if q not in place:
-                place[q] = _reserve_symbol(str(q), used_symbols)
+                place[q] = symbols.allocate_unique_symbol(str(q), used_symbols)
         places = [place[q] for q in states]
         transitions, pre, post, labels = [], [], [], []
         number = 1
@@ -617,17 +616,17 @@ class fsa:
         if len(initials) == 1:
             initial_place = place[next(iter(initials))]
         else:
-            initial_place = _reserve_symbol("initial choice", used_symbols)
+            initial_place = symbols.allocate_unique_symbol("initial choice", used_symbols)
             places.append(initial_place)
             for q in states:
                 if q in initials:
-                    t = _reserve_symbol(f"choose {place[q]}", used_symbols)
+                    t = symbols.allocate_unique_symbol(f"choose {place[q]}", used_symbols)
                     transitions.append(t)
                     pre.append((initial_place, t, 1))
                     post.append((t, place[q], 1))
                     labels.append((t, epsilon))
 
-        return _PetriNet(
+        return PetriNet(
             places, transitions, pre, post,
             [int(p == initial_place) for p in places],
             transition_labels=labels, event_alphabet=[a for a in alphabet if a != epsilon],
@@ -1094,9 +1093,6 @@ def create_table(X, Sigma, table):
     return sym_dict   
 
 
-
-
-
-
-
+# PetriNet's drawing adapter imports fsa, so load PetriNet after defining fsa.
+from deslab.src.petri import PetriNet
 
