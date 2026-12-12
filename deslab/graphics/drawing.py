@@ -895,7 +895,7 @@ def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
     """
     if not automatavars:
         raise deslabError('Pass at least one automaton to draw')
-    # PetriNet imports fsa, which in turn imports graphic from this module.
+    # PetriNet's drawing adapter imports draw from this module.
     from deslab.src.petri import PetriNet
 
     petri = isinstance(automatavars[0], PetriNet)

@@ -9,6 +9,8 @@ import copy
 from deslab.src import validation as _validation
 from deslab.src.def_const import *
 from deslab.graphics.drawing import graphic
+from deslab.src.petri import PetriNet as _PetriNet
+from deslab.src.symbols import reserve_symbol as _reserve_symbol
 
 __author__ = """\n""".join(['Leonardo Bermeo (lbermeoc@unal.edu.co)',
                             'Joao Carlos Basilio (basilio@poli.ufrj.br)'])
@@ -581,8 +583,6 @@ class fsa:
             raise TypeError(f"to_petri_net expects a finite automaton (fsa), got {type(self).__name__}")
         if self.empty:
             raise ValueError("Cannot convert the empty fsa")
-        from deslab.src.petri import PetriNet
-
         states = tuple(self.X)
         state_set = set(states)
         initials, marked = set(self.X0), set(self.Xm)
@@ -595,18 +595,9 @@ class fsa:
         place = {q: q for q in states if isinstance(q, str)}
         used_symbols = {q for q in place}
 
-        def reserve_symbol(base):
-            symbol = base
-            suffix = 2
-            while symbol in used_symbols:
-                symbol = f"{base}_{suffix}"
-                suffix += 1
-            used_symbols.add(symbol)
-            return symbol
-
         for q in states:
             if q not in place:
-                place[q] = reserve_symbol(str(q))
+                place[q] = _reserve_symbol(str(q), used_symbols)
         places = [place[q] for q in states]
         transitions, pre, post, labels = [], [], [], []
         number = 1
@@ -626,17 +617,17 @@ class fsa:
         if len(initials) == 1:
             initial_place = place[next(iter(initials))]
         else:
-            initial_place = reserve_symbol("initial choice")
+            initial_place = _reserve_symbol("initial choice", used_symbols)
             places.append(initial_place)
             for q in states:
                 if q in initials:
-                    t = reserve_symbol(f"choose {place[q]}")
+                    t = _reserve_symbol(f"choose {place[q]}", used_symbols)
                     transitions.append(t)
                     pre.append((initial_place, t, 1))
                     post.append((t, place[q], 1))
                     labels.append((t, epsilon))
 
-        return PetriNet(
+        return _PetriNet(
             places, transitions, pre, post,
             [int(p == initial_place) for p in places],
             transition_labels=labels, event_alphabet=[a for a in alphabet if a != epsilon],
