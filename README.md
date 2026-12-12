@@ -81,6 +81,7 @@ N = PN(P, T, pre, post, [1, 0],
 
 assert N.fire(start) == (0, 1)
 assert N.fire() == (0, 1)
+assert N.is_transition_enabled(start)
 assert N.fire_by_sequence([start, finish]) == (1, 0)
 assert N.fire_by_event(started) == (0, 1)
 assert N.fire_by_event_sequence([started, finished]) == (1, 0)
@@ -93,13 +94,13 @@ draw(N, output='N.pdf', show=False)
 
 Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations.
 
-An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities.
+An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities. `is_transition_enabled(t, marking)` checks whether `t` belongs to this list, using M₀ when the marking is omitted.
 
 Firing starts from M₀ by default. Pass `marking` to choose another starting marking M. `fire(t)` fires one specified transition. With `t` omitted, `fire()` selects the first enabled transition in declaration order after applying the net rules, including priorities. It raises `ValueError` if none is enabled. `fire_by_sequence()` takes transition symbols and fires them one at a time.
 
 A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
-The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` reports each shared input place and its outgoing transitions. `get_effective_conflicts()` checks their joint token demand at a marking. `get_real_conflicts(hypothesis=1)` checks joint demand within each group sharing a visible label. With `hypothesis=2`, it checks for enabled transitions in a group with the same label, including the silent label.
+The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` returns `(place, transitions)` pairs for shared input places. `effective_conflicts(marking)` returns `(place, transitions, M)` entries when enabled consumers jointly require more tokens than the place holds. `real_conflicts(marking, hypothesis=1)` returns `(place, transitions)` pairs for the same shortage within groups that share a visible label. With `hypothesis=2`, a shared input place and an equal label, including the silent label, suffice for enabled transitions to conflict. Both marking-dependent queries default to M₀.
 
 `transition_labels` defines the labeling function ℓ, which assigns each transition a visible event in `event_alphabet` (Σ) or the silent label `epsilon` (ε). `get_observed_word()` projects a transition sequence onto its visible events. `is_lambda_free()` checks whether every transition has a visible label. `acceptance_markings` defines the acceptance set Xₘ, the markings in which a run accepts the word it produced.
 
@@ -132,6 +133,8 @@ N = PN(
 )
 assert N.fire_by_event(batch) == (0, 2)
 assert N.get_enabled_transitions(marking=[1, 0]) == (left, right)
+assert N.effective_conflicts([1, 0]) == ((stock, (left, right), (1, 0)),)
+assert N.real_conflicts([1, 0]) == ((stock, (left, right)),)
 try:
     N.fire_by_event(batch, marking=[1, 0])
 except ValueError as error:

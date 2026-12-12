@@ -22,6 +22,7 @@ from deslab.src.symbols import Symbol, allocate_unique_symbol
 
 _Arc = Tuple[Symbol, Symbol, int]
 _PlaceConflict = Tuple[Symbol, Tuple[Symbol, ...]]
+_EffectiveConflict = Tuple[Symbol, Tuple[Symbol, ...], Marking]
 _OutputPath = Union[str, PathLike]
 _TokenCount = TypeVar("_TokenCount", int, float)
 
@@ -361,6 +362,32 @@ class PetriNet:
 
     # Markings, firing and observation
 
+    def is_transition_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
+        """Check whether t belongs to the enabled transitions at M.
+
+        Parameters
+        ----------
+        t : Symbol
+            The transition symbol to look up.
+        marking : sequence of int, optional
+            Marking M as token counts in place order. Defaults to M₀.
+
+        Returns
+        -------
+        bool
+            Whether t is in ``get_enabled_transitions(marking)``. An unknown
+            symbol returns False.
+
+        Raises
+        ------
+        TypeError
+            The symbol or marking has an incompatible type.
+        ValueError
+            A required marking is missing or the marking is invalid.
+        """
+        validation.ensure_symbol(t, "t")
+        return t in self.get_enabled_transitions(marking)
+
     def is_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
         """Check whether a transition can fire at a marking.
 
@@ -664,7 +691,9 @@ class PetriNet:
         """
         return epsilon not in self.transition_labels.values()
 
-    def get_effective_conflicts(self, marking: Optional[Sequence[int]] = None) -> Tuple[_PlaceConflict, ...]:
+    def effective_conflicts(
+        self, marking: Optional[Sequence[int]] = None
+    ) -> Tuple[_EffectiveConflict, ...]:
         """Find structural conflict groups with insufficient tokens for joint consumption.
 
         Parameters
@@ -674,44 +703,49 @@ class PetriNet:
 
         Returns
         -------
-        tuple of ``(place, transitions)`` entries
-            Pairs ``(place, transitions)`` with at least two enabled transitions
-            whose combined input weight at that place exceeds its available tokens.
-            Event labels do not affect this test.
+        tuple of ``(place, transitions, marking)`` entries
+            Each entry gives a shared input place, its enabled consumers in
+            declaration order, and M as a tuple. A place is reported when
+            their joint input weight exceeds its tokens at M.
 
         Raises
         ------
+        TypeError
+            The marking has an incompatible type.
         ValueError
             A required marking is missing or the marking is invalid.
         """
         marking = self._get_starting_marking(marking)
         enabled = set(self._find_enabled_transitions(marking))
-        return self._find_effective_conflicts(marking, enabled)
+        return tuple(
+            (place, transitions, marking)
+            for place, transitions in self._find_effective_conflicts(marking, enabled)
+        )
 
-    def get_real_conflicts(
-        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int
-    ) -> Tuple[Tuple[Symbol, Symbol, Tuple[Symbol, ...]], ...]:
+    def real_conflicts(
+        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int = 1
+    ) -> Tuple[_PlaceConflict, ...]:
         """Find conflicts among enabled transitions with the same event label.
 
         Parameters
         ----------
         marking : sequence of int, optional
             Marking M as token counts in place order. Defaults to M₀.
-        hypothesis : {1, 2}
-            Rule 1 considers visible labels in Σ and requires insufficient tokens
-            for joint consumption. Rule 2 checks for a shared input place and
-            an equal label, including ε.
+        hypothesis : {1, 2}, optional
+            Rule 1 (default) considers visible labels in Σ and requires
+            insufficient tokens for joint consumption. Rule 2 checks for a
+            shared input place and an equal label, including ε.
 
         Returns
         -------
-        tuple of ``(place, event, transitions)`` entries
-            The shared input place, the common event label and the enabled
-            transitions in that conflict group.
+        tuple of ``(place, transitions)`` entries
+            The shared input place and its enabled transitions in that
+            group, in declaration order. Each group has a single label ℓ(t).
 
         Raises
         ------
         TypeError
-            The hypothesis is not an integer.
+            The hypothesis is not an integer or the marking has an incompatible type.
         ValueError
             The hypothesis is outside its allowed values or the marking is missing or invalid.
         """
@@ -742,8 +776,47 @@ class PetriNet:
                         or demand <= marking[self._position_by_place[place]]
                     ):
                         continue
-                conflicts.append((place, event, tuple(same_event_transitions)))
+                conflicts.append((place, tuple(same_event_transitions)))
         return tuple(conflicts)
+
+    def get_effective_conflicts(self, marking: Optional[Sequence[int]] = None) -> Tuple[_PlaceConflict, ...]:
+        """Find effective conflicts as ``(place, transitions)`` pairs.
+
+        Parameters
+        ----------
+        marking : sequence of int, optional
+            Marking M in place order. Defaults to M₀.
+
+        Returns
+        -------
+        tuple of ``(place, transitions)`` entries
+            The shared place and its enabled consumers in each conflict.
+            See ``effective_conflicts`` for the criterion and marking errors.
+        """
+        return tuple((place, transitions) for place, transitions, _ in self.effective_conflicts(marking))
+
+    def get_real_conflicts(
+        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int
+    ) -> Tuple[Tuple[Symbol, Symbol, Tuple[Symbol, ...]], ...]:
+        """Find real conflicts and include their event labels.
+
+        Parameters
+        ----------
+        marking : sequence of int, optional
+            Marking M in place order. Defaults to M₀.
+        hypothesis : {1, 2}
+            The conflict rule. See ``real_conflicts`` for both rules and
+            input errors.
+
+        Returns
+        -------
+        tuple of ``(place, event, transitions)`` entries
+            The shared place, the common label and its enabled transitions.
+        """
+        return tuple(
+            (place, self.transition_labels[transitions[0]], transitions)
+            for place, transitions in self.real_conflicts(marking, hypothesis=hypothesis)
+        )
 
     # Exploration and analysis
 
@@ -1998,10 +2071,8 @@ class PetriNet:
             raise ValueError(f"{input_path} {event!r} has no enabled transitions at marking {marking!r}")
 
         consumption: Counter[Symbol] = Counter()
-        production: Counter[Symbol] = Counter()
         for transition in enabled_event_transitions:
             consumption.update(self._inputs[transition])
-            production.update(self._outputs[transition])
 
         for place, tokens in zip(self.places, marking):
             demand = consumption[place]
@@ -2012,6 +2083,9 @@ class PetriNet:
                     f"{enabled_event_transitions!r}, got {tokens}"
                 )
 
+        production: Counter[Symbol] = Counter()
+        for transition in enabled_event_transitions:
+            production.update(self._outputs[transition])
         candidate_marking = [
             tokens - consumption[place] + production[place]
             for place, tokens in zip(self.places, marking)
