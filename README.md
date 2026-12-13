@@ -96,15 +96,17 @@ draw(N, output='N.pdf', show=False)
 
 Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations. The `deslab.src.petri` package exports `PetriNet`, its named records and its analysis exceptions. `PetriNet` remains available directly from `deslab` alongside `draw` and `syms`.
 
+Ordered collections such as places, arcs, and conflict results are annotated as `Sequence` and returned as tuples. Markings have a tuple type so they can serve as graph nodes and set members.
+
 Supply ordinary arcs as `Arc` records or as `(source, destination, weight)` triples. `pre` and `post` expose `Arc` records with these fields in the same order. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities. `is_transition_enabled(t, marking)` returns `False` immediately for a symbol outside the net's transition set. For a declared transition, it checks whether `t` belongs to the enabled list, using M₀ when the marking is omitted.
 
 Firing starts from M₀ by default. Pass `marking` to choose another starting marking M. `fire(t)` fires one specified transition. With `t` omitted, `fire()` selects the first enabled transition in declaration order after applying the net rules, including priorities. It raises `ValueError` if none is enabled. `fire_by_sequence()` takes transition symbols and fires them one at a time.
 
 A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
-`get_neighbors(x)` returns a `Neighbors` record with `input_neighbors` and `output_neighbors` along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction.
+`get_neighbors(x)` returns a `Neighbors` record with the sequences `input_neighbors` and `output_neighbors` along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction.
 
-Conflict queries return named tuples. Read `conflict.place` and `conflict.transitions` or unpack those fields in that order. `structural_conflicts()` reports shared input places. `effective_conflicts(marking)` reports groups of enabled consumers whose joint input weight exceeds the tokens at a place. Each `EffectiveConflict` adds `marking` as its third field. `find_reachable_effective_conflicts()` uses the same type for conflicts at reachable markings. `get_effective_conflicts(marking)` returns only `place` and `transitions`.
+Conflict queries return sequences of named records. Read `conflict.place` and `conflict.transitions` or unpack those fields in that order. `structural_conflicts()` reports shared input places. `effective_conflicts(marking)` reports groups of enabled consumers whose joint input weight exceeds the tokens at a place. Each `EffectiveConflict` adds `marking` as its third field. `find_reachable_effective_conflicts()` uses the same type for conflicts at reachable markings. `get_effective_conflicts(marking)` returns only `place` and `transitions`.
 
 `real_conflicts(marking, hypothesis=1)` checks the joint demand of enabled groups sharing a visible label. With `hypothesis=2`, a shared input place and an equal label, including the silent label, suffice for enabled transitions to conflict. Its entries contain `place` and `transitions`. `get_real_conflicts(marking, hypothesis=...)` adds `event` as the third field. The local queries use M₀ when the marking is omitted.
 
@@ -118,7 +120,7 @@ Use `drawing_labels` to customize the drawing labels. It takes the same format a
 
 For nets with place capacities, `net.build_net_with_complementary_places()` returns a `ComplementaryNet` record with `net` and `complementary_places`. The latter maps each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
 
-The `capacities`, `priorities`, and `inhibitors` properties expose `PlaceCapacity(place, capacity)`, `TransitionPriority(higher, lower)`, and `Arc(source, destination, weight)` records. For an arc in `inhibitors`, `weight` is the inhibition threshold. The constructor also accepts plain tuples in the same order. `calculate_conservative_components()` returns `ConservativeComponent(weights, total)` records. All these records can be unpacked as ordinary tuples.
+The `capacities`, `priorities`, and `inhibitors` properties expose `PlaceCapacity(place, capacity)`, `TransitionPriority(higher, lower)`, and `Arc(source, destination, weight)` records. For an arc in `inhibitors`, `weight` is the inhibition threshold. The constructor also accepts plain tuples in the same order. `calculate_conservative_components()` returns a sequence of `ConservativeComponent(weights, total)` records. All these records can be unpacked as ordinary tuples.
 
 `net.build_net_without_priorities_or_inhibitors()` returns the underlying P/T net with the same markings, labels, and alphabet. Removing either variant can enable additional firings. A net without priorities or inhibitor arcs is returned as is.
 

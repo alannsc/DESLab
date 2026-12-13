@@ -44,7 +44,7 @@ def ensure_symbol(value: object, field: str) -> Symbol:
     return value
 
 
-def ensure_unique_symbols(values: Sequence[object], field: str) -> Tuple[Symbol, ...]:
+def ensure_unique_symbols(values: Sequence[object], field: str) -> Sequence[Symbol]:
     """Copy symbols in declaration order and report both positions of duplicates."""
     ensure_list_or_tuple(values, field)
     positions: Dict[Symbol, int] = {}

@@ -1,12 +1,12 @@
 """Validation of concrete Petri net markings."""
 
-from typing import Sequence
+from typing import Sequence, Tuple
 
 from deslab.src.symbols import Symbol
 from deslab.src.validation import ensure_counts
 
 from .constants import NodeKind
-from .types import CapacityInput, Marking
+from .types import CapacityInput
 
 
 def ensure_marking(
@@ -14,7 +14,7 @@ def ensure_marking(
     places: Sequence[Symbol],
     capacities: Sequence[CapacityInput],
     input_path: str,
-) -> Marking:
+) -> Tuple[int, ...]:
     """Return a concrete marking in place order, respecting declared capacities."""
     counts = ensure_counts(marking, places, input_path, NodeKind.PLACE.value)
     if not capacities:

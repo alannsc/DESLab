@@ -14,7 +14,7 @@ from deslab.src.exceptions import AnalysisLimitError, UnboundedNetError
 from deslab.src.symbols import Symbol
 
 from .constants import OMEGA, AnalysisStage
-from .types import ConservativeComponent, CoveringMarking, Marking
+from .types import ConservativeComponent, Marking
 
 
 class _ExplorationNet(Protocol):
@@ -25,14 +25,14 @@ class _ExplorationNet(Protocol):
     def transition_labels(self) -> Mapping[Symbol, Symbol]: ...
 
 
-def marking_covers(marking: CoveringMarking, other: CoveringMarking) -> bool:
+def marking_covers(marking: Marking, other: Marking) -> bool:
     """Check componentwise coverage in place order."""
     return all(tokens >= required for tokens, required in zip(marking, other))
 
 
 def build_coverability_tree(
     net: _ExplorationNet,
-    iter_firings: Callable[[CoveringMarking], Iterable[Tuple[Symbol, CoveringMarking]]],
+    iter_firings: Callable[[Marking], Iterable[Tuple[Symbol, Marking]]],
     max_nodes: Optional[int],
     *,
     stop_on_omega: bool = False,
@@ -44,7 +44,7 @@ def build_coverability_tree(
     pending_ids = deque([root_id])
     while pending_ids:
         parent_id = pending_ids.popleft()
-        marking: CoveringMarking = tree.nodes[parent_id]["marking"]
+        marking: Marking = tree.nodes[parent_id]["marking"]
         branch_ancestors = _get_branch_ancestors(tree, parent_id)
 
         tree.nodes[parent_id]["terminal"] = True
@@ -228,7 +228,7 @@ def calculate_liveness_levels(
 
 def calculate_place_invariants(
     number_of_places: int, columns: Iterable[Sequence[int]]
-) -> Tuple[Tuple[int, ...], ...]:
+) -> Sequence[Sequence[int]]:
     """Intersect the nonnegative cone with one incidence column at a time."""
     vectors = {
         tuple(int(place == coordinate) for coordinate in range(number_of_places))
@@ -240,8 +240,8 @@ def calculate_place_invariants(
 
 
 def calculate_conservative_components(
-    number_of_places: int, columns: Iterable[Sequence[int]], initial_marking: Marking
-) -> Tuple[ConservativeComponent, ...]:
+    number_of_places: int, columns: Iterable[Sequence[int]], initial_marking: Sequence[int]
+) -> Sequence[ConservativeComponent]:
     """Return the invariant weights whose initial weighted token sum is positive."""
     components = []
     for weights in calculate_place_invariants(number_of_places, columns):
@@ -258,7 +258,7 @@ def _check_node_budget(node_count: int, max_nodes: Optional[int], stage: Analysi
 
 def _get_branch_ancestors(
     tree: nx.DiGraph, parent_id: int
-) -> List[Tuple[int, CoveringMarking]]:
+) -> List[Tuple[int, Marking]]:
     """Return (occurrence ID, marking) pairs from the parent back to the root."""
     ancestors = []
     ancestor_id: Optional[int] = parent_id
@@ -269,8 +269,8 @@ def _get_branch_ancestors(
 
 
 def _accelerate_marking(
-    raw_successor: CoveringMarking, ancestor_markings: Iterable[CoveringMarking]
-) -> CoveringMarking:
+    raw_successor: Marking, ancestor_markings: Iterable[Marking]
+) -> Marking:
     growing_place_indices: Set[int] = set()
     for ancestor_marking in ancestor_markings:
         if marking_covers(raw_successor, ancestor_marking):

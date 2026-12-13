@@ -1,9 +1,11 @@
 """Data records and vectors used by Petri nets."""
 
 from os import PathLike
-from typing import TYPE_CHECKING, Dict, NamedTuple, Tuple, TypeVar, Union
+from typing import TYPE_CHECKING, Dict, NamedTuple, Sequence, Tuple, Union
 
 from deslab.src.symbols import Symbol
+
+from .constants import Infinity
 
 if TYPE_CHECKING:
     from .petri_net import PetriNet
@@ -13,10 +15,8 @@ if TYPE_CHECKING:
 ArcInput = Tuple[Symbol, Symbol, int]
 CapacityInput = Tuple[Symbol, int]
 PriorityInput = Tuple[Symbol, Symbol]
-Marking = Tuple[int, ...]
-CoveringMarking = Tuple[Union[int, float], ...]
+Marking = Tuple[Union[int, Infinity], ...]
 OutputPath = Union[str, PathLike]
-TokenCount = TypeVar("TokenCount", int, float)
 
 
 class Arc(NamedTuple):
@@ -44,22 +44,22 @@ class TransitionPriority(NamedTuple):
 class Neighbors(NamedTuple):
     """The input and output neighbors along ordinary arcs."""
 
-    input_neighbors: Tuple[Symbol, ...]
-    output_neighbors: Tuple[Symbol, ...]
+    input_neighbors: Sequence[Symbol]
+    output_neighbors: Sequence[Symbol]
 
 
 class PlaceConflict(NamedTuple):
     """A shared input place and its transitions in the conflict group."""
 
     place: Symbol
-    transitions: Tuple[Symbol, ...]
+    transitions: Sequence[Symbol]
 
 
 class EffectiveConflict(NamedTuple):
     """Individually enabled transitions with insufficient tokens for joint firing."""
 
     place: Symbol
-    transitions: Tuple[Symbol, ...]
+    transitions: Sequence[Symbol]
     marking: Marking
 
 
@@ -67,14 +67,14 @@ class LabeledConflict(NamedTuple):
     """A conflict group with the common event label of its transitions."""
 
     place: Symbol
-    transitions: Tuple[Symbol, ...]
+    transitions: Sequence[Symbol]
     event: Symbol
 
 
 class ConservativeComponent(NamedTuple):
     """Place weights and their conserved weighted token sum."""
 
-    weights: Tuple[int, ...]
+    weights: Sequence[int]
     total: int
 
 

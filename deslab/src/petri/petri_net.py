@@ -16,11 +16,11 @@ from deslab.src.exceptions import TransitionNotEnabledError, UnboundedNetError
 from deslab.src.symbols import Symbol, allocate_unique_symbol
 
 from . import analysis
-from .constants import OMEGA, AnalysisStage, ArcKind, NodeKind
+from .constants import OMEGA, AnalysisStage, ArcKind, Infinity, NodeKind
 from .types import (
     Arc, ArcInput, CapacityInput, ComplementaryNet, ConservativeComponent,
-    CoveringMarking, EffectiveConflict, LabeledConflict, Marking, Neighbors,
-    OutputPath, PlaceCapacity, PlaceConflict, PriorityInput, TokenCount, TransitionPriority,
+    EffectiveConflict, LabeledConflict, Marking, Neighbors,
+    OutputPath, PlaceCapacity, PlaceConflict, PriorityInput, TransitionPriority,
 )
 from .validation import ensure_marking
 
@@ -96,11 +96,11 @@ class PetriNet:
         transitions: Sequence[Symbol],
         pre: Sequence[ArcInput],
         post: Sequence[ArcInput],
-        initial_marking: Optional[Sequence[int]] = None,
+        initial_marking: Optional[Sequence[Union[int, Infinity]]] = None,
         *,
         transition_labels: Optional[Sequence[Tuple[Symbol, Symbol]]] = None,
         event_alphabet: Optional[Sequence[Symbol]] = None,
-        acceptance_markings: Optional[Sequence[Sequence[int]]] = None,
+        acceptance_markings: Optional[Sequence[Sequence[Union[int, Infinity]]]] = None,
         name: Optional[str] = None,
         capacities: Optional[Sequence[CapacityInput]] = None,
         priorities: Optional[Sequence[PriorityInput]] = None,
@@ -124,27 +124,27 @@ class PetriNet:
     # Model properties
 
     @property
-    def places(self) -> Tuple[Symbol, ...]:
-        """Place set P as a tuple of place symbols in declaration order."""
+    def places(self) -> Sequence[Symbol]:
+        """Place symbols in P, in declaration order."""
         return self._places
 
     @property
-    def transitions(self) -> Tuple[Symbol, ...]:
-        """Transition set T as a tuple of transition symbols in declaration order."""
+    def transitions(self) -> Sequence[Symbol]:
+        """Transition symbols in T, in declaration order."""
         return self._transitions
 
     @property
-    def pre(self) -> Tuple[Arc, ...]:
+    def pre(self) -> Sequence[Arc]:
         """Input arcs with a place as source and a weight given by Pre."""
         return self._pre
 
     @property
-    def post(self) -> Tuple[Arc, ...]:
+    def post(self) -> Sequence[Arc]:
         """Output arcs with a transition as source and a weight given by Post."""
         return self._post
 
     @property
-    def initial_marking(self) -> Optional[Marking]:
+    def initial_marking(self) -> Optional[Tuple[int, ...]]:
         """Initial marking M₀ as token counts in place order, or ``None``."""
         return self._initial_marking
 
@@ -154,8 +154,8 @@ class PetriNet:
         return self._labels
 
     @property
-    def event_alphabet(self) -> Tuple[Symbol, ...]:
-        """Visible alphabet Σ as a tuple of event labels, excluding the silent label ε."""
+    def event_alphabet(self) -> Sequence[Symbol]:
+        """Visible event labels in Σ."""
         return self._alphabet
 
     @property
@@ -164,7 +164,7 @@ class PetriNet:
         return self._drawing_labels
 
     @property
-    def acceptance_markings(self) -> Optional[FrozenSet[Marking]]:
+    def acceptance_markings(self) -> Optional[FrozenSet[Tuple[int, ...]]]:
         """Acceptance set Xₘ as a frozenset of markings, or ``None``.
 
         Each marking is a tuple of token counts in place order. ``None`` leaves
@@ -173,17 +173,17 @@ class PetriNet:
         return self._acceptance_markings
 
     @property
-    def capacities(self) -> Tuple[PlaceCapacity, ...]:
+    def capacities(self) -> Sequence[PlaceCapacity]:
         """Declared token bounds with fields ``place`` and ``capacity``."""
         return self._capacities
 
     @property
-    def priorities(self) -> Tuple[TransitionPriority, ...]:
+    def priorities(self) -> Sequence[TransitionPriority]:
         """Declared transition priorities with fields ``higher`` and ``lower``."""
         return self._priorities
 
     @property
-    def inhibitors(self) -> Tuple[Arc, ...]:
+    def inhibitors(self) -> Sequence[Arc]:
         """Inhibitor arcs whose ``weight`` is the place's inhibition threshold."""
         return self._inhibitors
 
@@ -194,7 +194,7 @@ class PetriNet:
 
     # Structure and neighborhoods
 
-    def get_input_neighbors(self, x: Symbol) -> Tuple[Symbol, ...]:
+    def get_input_neighbors(self, x: Symbol) -> Sequence[Symbol]:
         """Return the sources of ordinary arcs entering a node.
 
         Parameters
@@ -204,7 +204,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of place or transition symbols
+        sequence of place or transition symbols
             Input transitions of a place or input places of a transition, in
             declaration order. An isolated node has an empty tuple.
 
@@ -222,7 +222,7 @@ class PetriNet:
             return tuple(self._inputs[x])
         raise KeyError(f"x expected a declared place or transition, got {x!r}")
 
-    def get_output_neighbors(self, x: Symbol) -> Tuple[Symbol, ...]:
+    def get_output_neighbors(self, x: Symbol) -> Sequence[Symbol]:
         """Return the destinations of ordinary arcs leaving a node.
 
         Parameters
@@ -232,7 +232,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of place or transition symbols
+        sequence of place or transition symbols
             Output transitions of a place or output places of a transition, in
             declaration order. An isolated node has an empty tuple.
 
@@ -262,7 +262,7 @@ class PetriNet:
         -------
         Neighbors
             Can be unpacked as ``(input_neighbors, output_neighbors)``. Each
-            side is a tuple of symbols in declaration order. A place has
+            side is a sequence of symbols in declaration order. A place has
             transition neighbors, and a transition has place neighbors.
 
         Raises
@@ -274,13 +274,13 @@ class PetriNet:
         """
         return Neighbors(self.get_input_neighbors(x), self.get_output_neighbors(x))
 
-    def calculate_incidence_matrix(self) -> Tuple[Tuple[int, ...], ...]:
+    def calculate_incidence_matrix(self) -> Sequence[Sequence[int]]:
         """Calculate the net change in tokens for each firing.
 
         Returns
         -------
         incidence matrix C
-            ``C = Post - Pre`` as a tuple of rows. Rows follow place order, and
+            ``C = Post - Pre`` as a sequence of rows. Rows follow place order, and
             columns follow transition order. Each column gives one firing's effect.
         """
         rows = []
@@ -345,12 +345,12 @@ class PetriNet:
             conflicts_by_transition.update(transitions)
         return all(count == 1 for count in conflicts_by_transition.values())
 
-    def structural_conflicts(self) -> Tuple[PlaceConflict, ...]:
+    def structural_conflicts(self) -> Sequence[PlaceConflict]:
         """Find places with multiple outgoing ordinary arcs.
 
         Returns
         -------
-        tuple of PlaceConflict
+        sequence of PlaceConflict
             Each entry can be unpacked as ``(place, transitions)``. The
             transitions that consume tokens from the place are in declaration order.
         """
@@ -363,7 +363,9 @@ class PetriNet:
 
     # Markings, firing and observation
 
-    def is_transition_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
+    def is_transition_enabled(
+        self, t: Symbol, marking: Optional[Sequence[Union[int, Infinity]]] = None
+    ) -> bool:
         """Check whether t belongs to the enabled transitions at M.
 
         Parameters
@@ -392,7 +394,7 @@ class PetriNet:
             return False
         return t in self.get_enabled_transitions(marking)
 
-    def is_enabled(self, t: Symbol, marking: Optional[Sequence[int]] = None) -> bool:
+    def is_enabled(self, t: Symbol, marking: Optional[Sequence[Union[int, Infinity]]] = None) -> bool:
         """Check whether a transition can fire at a marking.
 
         Parameters
@@ -420,7 +422,9 @@ class PetriNet:
         marking = self._get_starting_marking(marking)
         return self._is_transition_enabled(t, marking)
 
-    def get_enabled_transitions(self, marking: Optional[Sequence[int]] = None) -> Tuple[Symbol, ...]:
+    def get_enabled_transitions(
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None
+    ) -> Sequence[Symbol]:
         """List the transitions that can fire at a marking.
 
         Parameters
@@ -430,7 +434,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of transition symbols
+        sequence of transition symbols
             Transitions enabled at M, in declaration order.
 
         Raises
@@ -442,7 +446,7 @@ class PetriNet:
         return self._find_enabled_transitions(marking)
 
     def fire(
-        self, t: Optional[Symbol] = None, marking: Optional[Sequence[int]] = None
+        self, t: Optional[Symbol] = None, marking: Optional[Sequence[Union[int, Infinity]]] = None
     ) -> Marking:
         """Fire one transition and return the resulting marking.
 
@@ -488,7 +492,7 @@ class PetriNet:
         return self._compute_successor(t, marking)
 
     def fire_by_sequence(
-        self, sequence: Iterable[Symbol], marking: Optional[Sequence[int]] = None
+        self, sequence: Iterable[Symbol], marking: Optional[Sequence[Union[int, Infinity]]] = None
     ) -> Marking:
         """Fire transitions in the supplied order.
 
@@ -517,7 +521,7 @@ class PetriNet:
         TransitionNotEnabledError
             A transition cannot fire at its step. The error includes the zero-based position.
         """
-        current_marking = self._get_starting_marking(marking)
+        current_marking: Marking = self._get_starting_marking(marking)
         for position, transition in self._iter_sequence_transitions(sequence):
             if not self._is_transition_enabled(transition, current_marking):
                 raise TransitionNotEnabledError(transition, current_marking, position)
@@ -525,7 +529,7 @@ class PetriNet:
         return current_marking
 
     def fire_by_event(
-        self, event: Symbol, marking: Optional[Sequence[int]] = None
+        self, event: Symbol, marking: Optional[Sequence[Union[int, Infinity]]] = None
     ) -> Marking:
         """Fire together all enabled transitions labeled with one visible event.
 
@@ -562,7 +566,7 @@ class PetriNet:
         return self._fire_event(event, marking, "event")
 
     def fire_by_event_sequence(
-        self, events: Iterable[Symbol], marking: Optional[Sequence[int]] = None
+        self, events: Iterable[Symbol], marking: Optional[Sequence[Union[int, Infinity]]] = None
     ) -> Marking:
         """Apply visible events in order, firing one group per event.
 
@@ -603,7 +607,7 @@ class PetriNet:
         return marking
 
     def fire_by_vector(
-        self, v: Sequence[int], marking: Optional[Sequence[int]] = None,
+        self, v: Sequence[int], marking: Optional[Sequence[Union[int, Infinity]]] = None,
         *, check_executability: bool = False,
     ) -> Marking:
         """Calculate the result of a vector of firing counts.
@@ -656,7 +660,7 @@ class PetriNet:
             )
         return resulting_marking
 
-    def get_observed_word(self, sequence: Iterable[Symbol]) -> Tuple[Symbol, ...]:
+    def get_observed_word(self, sequence: Iterable[Symbol]) -> Sequence[Symbol]:
         """Map transition symbols to their visible events in sequence order.
 
         Parameters
@@ -666,7 +670,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of event labels
+        sequence of event labels
             The observed word produced by applying ℓ to the sequence and
             omitting silent labels ε.
 
@@ -696,8 +700,8 @@ class PetriNet:
         return epsilon not in self.transition_labels.values()
 
     def effective_conflicts(
-        self, marking: Optional[Sequence[int]] = None
-    ) -> Tuple[EffectiveConflict, ...]:
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None
+    ) -> Sequence[EffectiveConflict]:
         """Find structural conflict groups with insufficient tokens for joint consumption.
 
         Parameters
@@ -707,7 +711,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of EffectiveConflict
+        sequence of EffectiveConflict
             Each entry can be unpacked as ``(place, transitions, marking)``.
             The enabled consumers appear in declaration order. A place is
             reported when their joint input weight exceeds its tokens at M.
@@ -724,8 +728,8 @@ class PetriNet:
         return self._find_effective_conflicts(marking, enabled)
 
     def real_conflicts(
-        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int = 1
-    ) -> Tuple[PlaceConflict, ...]:
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None, *, hypothesis: int = 1
+    ) -> Sequence[PlaceConflict]:
         """Find conflicts among enabled transitions with the same event label.
 
         Parameters
@@ -739,7 +743,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of PlaceConflict
+        sequence of PlaceConflict
             Each entry can be unpacked as ``(place, transitions)``. The
             transitions are enabled and share a label ℓ(t), and appear in
             declaration order.
@@ -781,7 +785,9 @@ class PetriNet:
                 conflicts.append(PlaceConflict(place, tuple(same_event_transitions)))
         return tuple(conflicts)
 
-    def get_effective_conflicts(self, marking: Optional[Sequence[int]] = None) -> Tuple[PlaceConflict, ...]:
+    def get_effective_conflicts(
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None
+    ) -> Sequence[PlaceConflict]:
         """Find effective conflicts as ``(place, transitions)`` pairs.
 
         Parameters
@@ -791,7 +797,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of PlaceConflict
+        sequence of PlaceConflict
             The shared place and its enabled consumers in each conflict.
             Each entry can be unpacked as ``(place, transitions)``.
             See ``effective_conflicts`` for the criterion and marking errors.
@@ -802,8 +808,8 @@ class PetriNet:
         )
 
     def get_real_conflicts(
-        self, marking: Optional[Sequence[int]] = None, *, hypothesis: int
-    ) -> Tuple[LabeledConflict, ...]:
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None, *, hypothesis: int
+    ) -> Sequence[LabeledConflict]:
         """Find real conflicts and include their event labels.
 
         Parameters
@@ -816,7 +822,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of LabeledConflict
+        sequence of LabeledConflict
             Each entry can be unpacked as ``(place, transitions, event)``.
             The event is the common label of the enabled transitions in the group.
         """
@@ -872,7 +878,7 @@ class PetriNet:
                 else:
                     post.append(Arc(transition, complementary_place, -change))
 
-        def extend_marking(marking: Marking) -> Marking:
+        def extend_marking(marking: Tuple[int, ...]) -> Tuple[int, ...]:
             free_capacity = tuple(
                 capacity - marking[self._position_by_place[place]]
                 for place, capacity in self.capacities
@@ -886,7 +892,7 @@ class PetriNet:
         )
 
         net = PetriNet(
-            self.places + tuple(complementary_places.values()),
+            (*self.places, *complementary_places.values()),
             self.transitions,
             pre,
             post,
@@ -1042,7 +1048,9 @@ class PetriNet:
         self._set_marking_metadata(tree)
         return tree
 
-    def is_reachable(self, marking: Sequence[int], *, max_nodes: Optional[int] = None) -> bool:
+    def is_reachable(
+        self, marking: Sequence[Union[int, Infinity]], *, max_nodes: Optional[int] = None
+    ) -> bool:
         """Check whether the exact marking is reachable from the initial marking.
 
         Parameters
@@ -1067,7 +1075,9 @@ class PetriNet:
         target = validation.ensure_counts(marking, self.places, "marking", NodeKind.PLACE.value)
         return target in self.build_reachability_graph(max_nodes=max_nodes)
 
-    def is_coverable(self, marking: Sequence[int], *, max_nodes: Optional[int] = None) -> bool:
+    def is_coverable(
+        self, marking: Sequence[Union[int, Infinity]], *, max_nodes: Optional[int] = None
+    ) -> bool:
         """Check whether a reachable marking meets or exceeds every target count.
 
         Parameters
@@ -1094,7 +1104,7 @@ class PetriNet:
             for candidate in self._get_covering_markings(max_nodes)
         )
 
-    def calculate_place_bounds(self, *, max_nodes: Optional[int] = None) -> CoveringMarking:
+    def calculate_place_bounds(self, *, max_nodes: Optional[int] = None) -> Sequence[Union[int, Infinity]]:
         """Calculate finite per-place bounds or detect unbounded growth.
 
         Parameters
@@ -1104,7 +1114,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of place bounds
+        sequence of place bounds
             In place order, each entry is the largest reachable token count
             or ``OMEGA`` (ω) for an unbounded place.
 
@@ -1113,7 +1123,7 @@ class PetriNet:
         AnalysisLimitError
             The node budget was exceeded and the result is inconclusive.
         """
-        bounds: List[Union[int, float]] = [0] * len(self.places)
+        bounds: List[Union[int, Infinity]] = [0] * len(self.places)
         for marking in self._get_covering_markings(max_nodes):
             for place_index, tokens in enumerate(marking):
                 bounds[place_index] = max(bounds[place_index], tokens)
@@ -1167,7 +1177,7 @@ class PetriNet:
         """
         return self.is_bounded(1, max_nodes=max_nodes)
 
-    def find_fireable_transitions(self, *, max_nodes: Optional[int] = None) -> Tuple[Symbol, ...]:
+    def find_fireable_transitions(self, *, max_nodes: Optional[int] = None) -> Sequence[Symbol]:
         """Find transitions that can fire at least once from the initial marking.
 
         Parameters
@@ -1177,7 +1187,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of transition symbols
+        sequence of transition symbols
             Transitions that can fire in some execution from M₀, in declaration order.
 
         Raises
@@ -1231,7 +1241,7 @@ class PetriNet:
         self._check_boundedness_for_reachability(limit)
         return analysis.check_deadlock(initial_marking, self._generate_enabled_firings, limit)
 
-    def find_home_markings(self, *, max_nodes: Optional[int] = None) -> Tuple[Marking, ...]:
+    def find_home_markings(self, *, max_nodes: Optional[int] = None) -> Sequence[Marking]:
         """Find markings reachable from every reachable marking.
 
         Parameters
@@ -1241,7 +1251,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of home markings
+        sequence of home markings
             Home markings in discovery order, or an empty tuple if there are none.
 
         Raises
@@ -1317,7 +1327,7 @@ class PetriNet:
 
     def find_reachable_effective_conflicts(
         self, *, max_nodes: Optional[int] = None
-    ) -> Tuple[EffectiveConflict, ...]:
+    ) -> Sequence[EffectiveConflict]:
         """Find effective conflicts at each reachable marking.
 
         Parameters
@@ -1327,7 +1337,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of EffectiveConflict
+        sequence of EffectiveConflict
             Each entry can be unpacked as ``(place, transitions, marking)``,
             as in ``effective_conflicts``. Markings are visited in graph
             discovery order.
@@ -1340,7 +1350,7 @@ class PetriNet:
             The node budget was exceeded and the result is inconclusive.
         """
         graph = self.build_reachability_graph(max_nodes=max_nodes)
-        conflicts = []
+        conflicts: List[EffectiveConflict] = []
         for marking in graph:
             enabled = {transition for _, _, transition in graph.out_edges(marking, keys=True)}
             conflicts.extend(self._find_effective_conflicts(marking, enabled))
@@ -1483,12 +1493,12 @@ class PetriNet:
             self.build_reachability_graph(max_nodes=max_nodes), self.transitions, k
         )
 
-    def calculate_place_invariants(self) -> Tuple[Tuple[int, ...], ...]:
+    def calculate_place_invariants(self) -> Sequence[Sequence[int]]:
         """Find primitive nonnegative place invariants of minimal support.
 
         Returns
         -------
-        tuple of place weight vectors
+        sequence of place weight vectors
             Integer place weights in declaration order. Each vector preserves the
             weighted token sum under every transition of the net.
         """
@@ -1497,7 +1507,7 @@ class PetriNet:
 
     def calculate_conservative_components(
         self, *, max_nodes: Optional[int] = None
-    ) -> Tuple[ConservativeComponent, ...]:
+    ) -> Sequence[ConservativeComponent]:
         """Find conserved token sums along the executions of this marked net.
 
         Parameters
@@ -1507,7 +1517,7 @@ class PetriNet:
 
         Returns
         -------
-        tuple of ConservativeComponent
+        sequence of ConservativeComponent
             Each entry can be unpacked as ``(weights, total)``. The place
             weight vector has minimal support, and ``total`` is its positive
             weighted sum at the initial marking.
@@ -1523,7 +1533,7 @@ class PetriNet:
             column for transition, column in zip(self.transitions, columns) if transition in fireable
         )
         return analysis.calculate_conservative_components(
-            len(self.places), fireable_columns, cast(Marking, self.initial_marking)
+            len(self.places), fireable_columns, cast(Tuple[int, ...], self.initial_marking)
         )
 
     # PDF export
@@ -1789,7 +1799,7 @@ class PetriNet:
         capacities: Optional[Sequence[CapacityInput]],
         priorities: Optional[Sequence[PriorityInput]],
         inhibitors: Optional[Sequence[ArcInput]],
-        initial_marking: Optional[Sequence[int]],
+        initial_marking: Optional[Sequence[Union[int, Infinity]]],
     ) -> None:
         if initial_marking is None:
             declared_variants = (
@@ -1931,7 +1941,7 @@ class PetriNet:
         event_alphabet: Optional[Sequence[Symbol]],
         labels: Mapping[Symbol, Symbol],
         label_positions: Mapping[Symbol, int],
-    ) -> Tuple[Symbol, ...]:
+    ) -> Sequence[Symbol]:
         if event_alphabet is None:
             visible_events = []
             seen = set()
@@ -1995,8 +2005,8 @@ class PetriNet:
 
     def _configure_markings(
         self,
-        initial_marking: Optional[Sequence[int]],
-        acceptance_markings: Optional[Sequence[Sequence[int]]],
+        initial_marking: Optional[Sequence[Union[int, Infinity]]],
+        acceptance_markings: Optional[Sequence[Sequence[Union[int, Infinity]]]],
     ) -> None:
         validated_initial_marking = None
         if initial_marking is not None:
@@ -2020,15 +2030,15 @@ class PetriNet:
         )
 
     def _get_starting_marking(
-        self, marking: Optional[Sequence[int]] = None, *, operation: str = "This operation"
-    ) -> Marking:
+        self, marking: Optional[Sequence[Union[int, Infinity]]] = None, *, operation: str = "This operation"
+    ) -> Tuple[int, ...]:
         if marking is not None:
             return ensure_marking(marking, self.places, self.capacities, "marking")
         if self.initial_marking is None:
             raise ValueError(f"{operation} requires an initial marking, got None")
         return self.initial_marking
 
-    def _is_locally_enabled(self, transition: Symbol, marking: CoveringMarking) -> bool:
+    def _is_locally_enabled(self, transition: Symbol, marking: Marking) -> bool:
         if not all(
             marking[self._position_by_place[place]] >= weight
             for place, weight in self._inputs[transition].items()
@@ -2052,12 +2062,12 @@ class PetriNet:
                 return False
         return True
 
-    def _is_transition_enabled(self, transition: Symbol, marking: CoveringMarking) -> bool:
+    def _is_transition_enabled(self, transition: Symbol, marking: Marking) -> bool:
         return self._is_locally_enabled(transition, marking) and not any(
             self._is_locally_enabled(higher, marking) for higher in self._higher.get(transition, ())
         )
 
-    def _find_enabled_transitions(self, marking: CoveringMarking) -> Tuple[Symbol, ...]:
+    def _find_enabled_transitions(self, marking: Marking) -> Sequence[Symbol]:
         locally_enabled = tuple(
             transition for transition in self.transitions if self._is_locally_enabled(transition, marking)
         )
@@ -2105,25 +2115,22 @@ class PetriNet:
             candidate_marking, self.places, self.capacities, f"{input_path} {event!r} resulting marking"
         )
 
-    def _calculate_transition_effect(self, transition: Symbol) -> Tuple[Tuple[int, int], ...]:
+    def _calculate_transition_effect(self, transition: Symbol) -> Sequence[Tuple[int, int]]:
         """Return the nonzero entries of the transition's column of Post minus Pre."""
         changes = dict(self._outputs[transition])
         for place, consumed in self._inputs[transition].items():
             changes[place] = changes.get(place, 0) - consumed
         return tuple((self._position_by_place[place], change) for place, change in changes.items() if change)
 
-    def _compute_successor(
-        self, transition: Symbol, marking: Tuple[TokenCount, ...]
-    ) -> Tuple[TokenCount, ...]:
+    def _compute_successor(self, transition: Symbol, marking: Marking) -> Marking:
         successor = list(marking)
         for place_index, change in self._calculate_transition_effect(transition):
-            if successor[place_index] != OMEGA:
-                successor[place_index] += change
+            tokens = successor[place_index]
+            if isinstance(tokens, int):
+                successor[place_index] = tokens + change
         return tuple(successor)
 
-    def _generate_enabled_firings(
-        self, marking: Tuple[TokenCount, ...]
-    ) -> Iterator[Tuple[Symbol, Tuple[TokenCount, ...]]]:
+    def _generate_enabled_firings(self, marking: Marking) -> Iterator[Tuple[Symbol, Marking]]:
         # The node budget or the first ω can stop exploration before later firings.
         for transition in self._find_enabled_transitions(marking):
             yield transition, self._compute_successor(transition, marking)
@@ -2165,7 +2172,7 @@ class PetriNet:
 
     def _find_effective_conflicts(
         self, marking: Marking, enabled: AbstractSet[Symbol]
-    ) -> Tuple[EffectiveConflict, ...]:
+    ) -> Sequence[EffectiveConflict]:
         conflicts = []
         for place, transitions in self.structural_conflicts():
             enabled_group = tuple(transition for transition in transitions if transition in enabled)
@@ -2195,7 +2202,7 @@ class PetriNet:
             raise ValueError(f"level must be at most 4, got {level!r}")
         return level, validation.ensure_integer(k, "k", minimum=2)
 
-    def _get_covering_markings(self, max_nodes: Optional[int]) -> Iterable[CoveringMarking]:
+    def _get_covering_markings(self, max_nodes: Optional[int]) -> Iterable[Marking]:
         if self.priorities or self.inhibitors:
             return self.build_reachability_graph(max_nodes=max_nodes)
         tree = self.build_coverability_tree(max_nodes=max_nodes)

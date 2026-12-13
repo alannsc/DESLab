@@ -5,13 +5,13 @@ from deslab.src.exceptions import AnalysisLimitError, TransitionNotEnabledError,
 from .constants import OMEGA
 from .petri_net import PetriNet
 from .types import (
-    Arc, ComplementaryNet, ConservativeComponent, CoveringMarking, EffectiveConflict,
-    LabeledConflict, Marking, Neighbors, PlaceCapacity, PlaceConflict,
+    Arc, ComplementaryNet, ConservativeComponent, EffectiveConflict, LabeledConflict,
+    Marking, Neighbors, PlaceCapacity, PlaceConflict,
     TransitionPriority,
 )
 
 __all__ = [
-    "PetriNet", "OMEGA", "Marking", "CoveringMarking",
+    "PetriNet", "OMEGA", "Marking",
     "Arc", "PlaceCapacity", "TransitionPriority", "Neighbors",
     "PlaceConflict", "EffectiveConflict", "LabeledConflict", "ConservativeComponent", "ComplementaryNet",
     "AnalysisLimitError", "TransitionNotEnabledError", "UnboundedNetError",
