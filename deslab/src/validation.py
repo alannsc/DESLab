@@ -3,7 +3,6 @@
 from numbers import Integral
 from typing import Dict, Iterable, Iterator, Optional, Protocol, Sequence, Tuple, TypeVar, Union
 
-from deslab.src.petri_constants import NodeKind
 from deslab.src.symbols import Symbol
 
 
@@ -45,7 +44,7 @@ def ensure_symbol(value: object, field: str) -> Symbol:
     return value
 
 
-def ensure_unique_symbols(values: Sequence[object], field: str) -> Tuple[Symbol, ...]:
+def ensure_unique_symbols(values: Sequence[object], field: str) -> Sequence[Symbol]:
     """Copy symbols in declaration order and report both positions of duplicates."""
     ensure_list_or_tuple(values, field)
     positions: Dict[Symbol, int] = {}
@@ -92,29 +91,6 @@ def ensure_counts(
         input_path = f"{field}[{index}] ({kind} {identity!r})"
         counts.append(ensure_integer(count, input_path, minimum=0))
     return tuple(counts)
-
-
-def ensure_marking(
-    marking: Sequence[object],
-    places: Sequence[Symbol],
-    capacities: Sequence[Tuple[Symbol, int]],
-    input_path: str,
-) -> Tuple[int, ...]:
-    """Return a concrete marking in place order, respecting declared capacities."""
-    counts = ensure_counts(marking, places, input_path, NodeKind.PLACE.value)
-    if not capacities:
-        return counts
-
-    position_by_place = {place: index for index, place in enumerate(places)}
-    for place, capacity in capacities:
-        place_index = position_by_place[place]
-        tokens = counts[place_index]
-        if tokens > capacity:
-            raise ValueError(
-                f"{input_path}[{place_index}] (place {places[place_index]!r}) "
-                f"expected at most {capacity} tokens (capacity), got {tokens}"
-            )
-    return counts
 
 
 def get_iterator(

@@ -1,6 +1,13 @@
 """Fixed choices shared by Petri net construction, analysis and drawing."""
 
 from enum import Enum
+from math import inf
+from typing import NewType
+
+
+# In a covering marking, ω denotes an unbounded token count.
+Infinity = NewType("Infinity", float)
+OMEGA = Infinity(inf)
 
 
 class NodeKind(Enum):

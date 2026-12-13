@@ -6,7 +6,6 @@
 
 #import  deslab
 import subprocess
-from deslab.src import validation as _validation
 from deslab.src.exceptions import deslabError
 from deslab.src.def_const import *
 import networkx as nx
@@ -929,13 +928,14 @@ def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
 
 def _draw_petri(net, marking, save_file):
     from deslab.graphics.petri_drawing import petri_document
+    from deslab.src.petri.validation import ensure_marking
 
     global fig_counter
     fig_counter = 1
     if marking is None:
         marking = net.initial_marking
     else:
-        marking = _validation.ensure_marking(marking, net.places, net.capacities, "marking")
+        marking = ensure_marking(marking, net.places, net.capacities, "marking")
     document = petri_document(net, marking, dir_path[WORKING])
     tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
     tex_file.write_text(document, encoding="utf-8")

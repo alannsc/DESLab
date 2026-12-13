@@ -43,3 +43,4 @@ from deslab.src.exceptions import *
 from deslab.src.structure import *
 from deslab.src.comparison import *
 from deslab.src.graphs import *
+from deslab.src.petri import OMEGA, PetriNet
