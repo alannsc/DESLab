@@ -42,7 +42,7 @@ def _format_tex_node_name(name):
 def _get_node_label(symbol, drawing_labels):
     if symbol in drawing_labels:
         label = drawing_labels[symbol]
-        return _normalize_text(label), rf"\petriid{{{label}}}"
+        return _estimate_label_text(label), rf"\petriid{{{label}}}"
     name = _normalize_text(symbol)
     return name, _format_tex_node_name(name)
 
@@ -321,3 +321,9 @@ def petri_document(net, marking, workspace):
 \usebox0
 \end{frame}
 \end{document}"""
+
+
+def _estimate_label_text(label):
+    """Use one placeholder per TeX command or escape when spacing labels."""
+    text = re.sub(r"\\(?:[A-Za-z]+\s*|.)", "x", _normalize_text(label))
+    return text.translate(str.maketrans("", "", "{}_^$"))
