@@ -2,24 +2,19 @@
 
 from collections import deque
 from functools import reduce
-from math import gcd, inf
+from math import gcd
 from typing import (
     AbstractSet, Callable, Dict, Iterable, List, Mapping, Optional, Protocol,
-    Sequence, Set, Tuple, Union, cast,
+    Sequence, Set, Tuple, cast,
 )
 
 import networkx as nx
 
 from deslab.src.exceptions import AnalysisLimitError, UnboundedNetError
-from deslab.src.petri_constants import AnalysisStage
 from deslab.src.symbols import Symbol
 
-
-Marking = Tuple[int, ...]
-CoveringMarking = Tuple[Union[int, float], ...]
-
-# In a covering marking, ω denotes an unbounded token count.
-OMEGA = inf
+from .constants import OMEGA, AnalysisStage
+from .types import ConservativeComponent, CoveringMarking, Marking
 
 
 class _ExplorationNet(Protocol):
@@ -246,13 +241,13 @@ def calculate_place_invariants(
 
 def calculate_conservative_components(
     number_of_places: int, columns: Iterable[Sequence[int]], initial_marking: Marking
-) -> Tuple[Tuple[Tuple[int, ...], int], ...]:
+) -> Tuple[ConservativeComponent, ...]:
     """Return the invariant weights whose initial weighted token sum is positive."""
     components = []
     for weights in calculate_place_invariants(number_of_places, columns):
         total = _calculate_dot_product(weights, initial_marking)
         if total > 0:
-            components.append((weights, total))
+            components.append(ConservativeComponent(weights, total))
     return tuple(components)
 
 

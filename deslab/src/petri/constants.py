@@ -1,6 +1,11 @@
 """Fixed choices shared by Petri net construction, analysis and drawing."""
 
 from enum import Enum
+from math import inf
+
+
+# In a covering marking, ω denotes an unbounded token count.
+OMEGA = inf
 
 
 class NodeKind(Enum):

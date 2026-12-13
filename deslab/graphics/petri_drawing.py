@@ -13,7 +13,7 @@ from deslab.graphics.working.dot2tex_deslab import escape_texchars
 from deslab.src.automatadefs import fsa
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import deslabError
-from deslab.src.petri_analysis import OMEGA
+from deslab.src.petri.constants import OMEGA
 
 
 try:

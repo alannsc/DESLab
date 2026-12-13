@@ -68,11 +68,12 @@ draw(G1, 'figurecolor', output='G1.pdf', show=False)
 ```python
 from deslab import PetriNet as PN
 from deslab import draw, syms
+from deslab.src.petri import Arc
 
 syms('ready busy start finish started finished')
 P = [ready, busy]
 T = [start, finish]
-pre = [(ready, start, 1), (busy, finish, 1)]
+pre = [Arc(source=ready, destination=start, weight=1), (busy, finish, 1)]
 post = [(start, busy, 1), (finish, ready, 1)]
 N = PN(P, T, pre, post, [1, 0],
        transition_labels=[(start, started), (finish, finished)],
@@ -86,21 +87,26 @@ assert N.fire_by_sequence([start, finish]) == (1, 0)
 assert N.fire_by_event(started) == (0, 1)
 assert N.fire_by_event_sequence([started, finished]) == (1, 0)
 assert N.fire_by_vector([1, 1], check_executability=True) == (1, 0)
-assert N.get_neighbors(start) == ((ready,), (busy,))
+assert N.pre[0].weight == 1
+assert N.get_neighbors(start).output_neighbors == (busy,)
 assert N.get_observed_word([start, finish]) == (started, finished)
 assert N.is_safe() and N.is_live()
 draw(N, output='N.pdf', show=False)
 ```
 
-Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations.
+Declare place, transition, and event names with `syms()`, as in the automaton example. `PetriNet` uses `Symbol` as an alias for `str` in its type annotations. The `deslab.src.petri` package exports `PetriNet`, its named records and its analysis exceptions. `PetriNet` remains available directly from `deslab` alongside `draw` and `syms`.
 
-An arc is a tuple `(source, destination, weight)`. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities. `is_transition_enabled(t, marking)` checks whether `t` belongs to this list, using M₀ when the marking is omitted.
+Supply ordinary arcs as `Arc` records or as `(source, destination, weight)` triples. `pre` and `post` expose `Arc` records with these fields in the same order. A marking M lists token counts in place order. Omit the initial marking M₀ to define a structural net. Pass a marking directly to the operation, such as `get_enabled_transitions(marking=[1, 0])` for a net with two places. Give one nonnegative integer per place and respect any declared capacities. `is_transition_enabled(t, marking)` returns `False` immediately for a symbol outside the net's transition set. For a declared transition, it checks whether `t` belongs to the enabled list, using M₀ when the marking is omitted.
 
 Firing starts from M₀ by default. Pass `marking` to choose another starting marking M. `fire(t)` fires one specified transition. With `t` omitted, `fire()` selects the first enabled transition in declaration order after applying the net rules, including priorities. It raises `ValueError` if none is enabled. `fire_by_sequence()` takes transition symbols and fires them one at a time.
 
 A firing vector v gives one nonnegative count per transition in T order. By default, `fire_by_vector()` applies the state equation `M' = M + C v` and validates the resulting marking. Set `check_executability=True` to also check that an enabled firing order realizes those counts. `calculate_incidence_matrix()` returns C in place and transition order.
 
-The pair returned by `get_neighbors(x)` contains the incoming and outgoing neighbors along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction. `structural_conflicts()` returns `(place, transitions)` pairs for shared input places. `effective_conflicts(marking)` returns `(place, transitions, M)` entries when enabled consumers jointly require more tokens than the place holds. `real_conflicts(marking, hypothesis=1)` returns `(place, transitions)` pairs for the same shortage within groups that share a visible label. With `hypothesis=2`, a shared input place and an equal label, including the silent label, suffice for enabled transitions to conflict. Both marking-dependent queries default to M₀.
+`get_neighbors(x)` returns a `Neighbors` record with `input_neighbors` and `output_neighbors` along ordinary arcs. Use `get_input_neighbors(x)` or `get_output_neighbors(x)` for one direction.
+
+Conflict queries return named tuples. Read `conflict.place` and `conflict.transitions` or unpack those fields in that order. `structural_conflicts()` reports shared input places. `effective_conflicts(marking)` reports groups of enabled consumers whose joint input weight exceeds the tokens at a place. Each `EffectiveConflict` adds `marking` as its third field. `find_reachable_effective_conflicts()` uses the same type for conflicts at reachable markings. `get_effective_conflicts(marking)` returns only `place` and `transitions`.
+
+`real_conflicts(marking, hypothesis=1)` checks the joint demand of enabled groups sharing a visible label. With `hypothesis=2`, a shared input place and an equal label, including the silent label, suffice for enabled transitions to conflict. Its entries contain `place` and `transitions`. `get_real_conflicts(marking, hypothesis=...)` adds `event` as the third field. The local queries use M₀ when the marking is omitted.
 
 `transition_labels` defines the labeling function ℓ, which assigns each transition a visible event in `event_alphabet` (Σ) or the silent label `epsilon` (ε). `get_observed_word()` projects a transition sequence onto its visible events. `is_lambda_free()` checks whether every transition has a visible label. `acceptance_markings` defines the acceptance set Xₘ, the markings in which a run accepts the word it produced.
 
@@ -110,7 +116,9 @@ Draw one Petri net per `draw()` call. Use `draw(N, marking=[0, 1], show=False)` 
 
 Use `drawing_labels` to customize the drawing labels. It takes the same format as `fsa`'s `table` argument, a dictionary or a list of `(symbol, label)` pairs. Write LaTeX math expressions without dollar delimiters. Omitted symbols use their default presentation. The labels apply to places and transitions in the net and to transition occurrences in marking diagrams. `transition_labels` supplies the event associated with each firing.
 
-For nets with place capacities, `net.build_net_with_complementary_places()` returns a P/T net and a dictionary mapping each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
+For nets with place capacities, `net.build_net_with_complementary_places()` returns a `ComplementaryNet` record with `net` and `complementary_places`. The latter maps each bounded place to its complementary place. Complementary places store free capacity, use names such as `p_free`, and extend the initial and acceptance markings.
+
+The `capacities`, `priorities`, and `inhibitors` properties expose `PlaceCapacity(place, capacity)`, `TransitionPriority(higher, lower)`, and `Arc(source, destination, weight)` records. For an arc in `inhibitors`, `weight` is the inhibition threshold. The constructor also accepts plain tuples in the same order. `calculate_conservative_components()` returns `ConservativeComponent(weights, total)` records. All these records can be unpacked as ordinary tuples.
 
 `net.build_net_without_priorities_or_inhibitors()` returns the underlying P/T net with the same markings, labels, and alphabet. Removing either variant can enable additional firings. A net without priorities or inhibitor arcs is returned as is.
 
@@ -133,7 +141,10 @@ N = PN(
 )
 assert N.fire_by_event(batch) == (0, 2)
 assert N.get_enabled_transitions(marking=[1, 0]) == (left, right)
-assert N.effective_conflicts([1, 0]) == ((stock, (left, right), (1, 0)),)
+conflict, = N.effective_conflicts([1, 0])
+place, transitions, marking = conflict
+assert (place, transitions, marking) == (stock, (left, right), (1, 0))
+assert conflict.marking == marking
 assert N.real_conflicts([1, 0]) == ((stock, (left, right)),)
 try:
     N.fire_by_event(batch, marking=[1, 0])
