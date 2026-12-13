@@ -45,7 +45,7 @@ import tempfile
 from io import StringIO
 from random import randint
 import warnings 
-import deslab.graphics.working.dotparsing
+from deslab.src.graphics.working import dotparsing
 
 # Silence DeprecationWarnings about os.popen3 in Python 2.6
 warnings.filterwarnings('ignore', category=DeprecationWarning, message=r'os\.popen3') 
@@ -185,7 +185,7 @@ def getboolattr(item, key, default):
 
 def create_xdot(dotdata,prog='dot'):
     # The following code is from the pydot module written by Ero Carrera
-    progs = deslab.graphics.working.dotparsing.find_graphviz()
+    progs = dotparsing.find_graphviz()
     
 
     #prog = 'dot'
@@ -232,7 +232,7 @@ def parse_dot_data(dotdata):
     fsock = StringIO()
     sys.stdout = fsock
     #graph = pydot.graph_from_dot_data(dotdata)
-    parser = deslab.graphics.working.dotparsing.DotDataParser()
+    parser = dotparsing.DotDataParser()
     graph = parser.parse_dot_data(dotdata)
     del(parser)
     log.debug('Output from dotparser:\n'+fsock.getvalue())
@@ -364,7 +364,7 @@ def get_all_graph_elements(graph, l=[]):
     else:
         outer = False
     for element in graph.allitems:
-        if isinstance(element, deslab.graphics.working.dotparsing.DotSubGraph):
+        if isinstance(element, dotparsing.DotSubGraph):
             l.append(element)
             get_all_graph_elements(element,l)
         else:
@@ -943,7 +943,7 @@ class DotConvBase(object):
 
         if text == None or text.strip() == r'\N':
 
-            if not isinstance(drawobj, deslab.graphics.working.dotparsing.DotEdge):
+            if not isinstance(drawobj, dotparsing.DotEdge):
                 text = getattr(drawobj,'name',None) or \
                     getattr(drawobj,'graph_name','')
                 text = text.replace("\\\\","\\")
@@ -1015,7 +1015,7 @@ class DotConvBase(object):
                 ymargin = float(margins[1])
         else:
             # use default values
-            if isinstance(element,deslab.graphics.working.dotparsing.DotEdge):
+            if isinstance(element,dotparsing.DotEdge):
                 xmargin = DEFAULT_EDGELABEL_XMARGIN
                 ymargin = DEFAULT_EDGELABEL_YMARGIN
             else:
@@ -1071,7 +1071,7 @@ class DotConvBase(object):
 
 
             usednodes[name] = node
-        for edge in deslab.graphics.working.dotparsing.flatten(self.maingraph.alledges):
+        for edge in dotparsing.flatten(self.maingraph.alledges):
             if not edge.attr.get('label'): continue
             # Ensure that the edge name is unique.
             name = edge.src.name + edge.dst.name +str(counter)
@@ -2849,7 +2849,7 @@ def main(run_as_module=False,dotdata=None,options=None):
              "  Platform: %s\n"
              "  Pyparsing: %s",
         sys.version_info, sys.platform,
-        deslab.graphics.working.dotparsing.pyparsing_version)
+        dotparsing.pyparsing_version)
     log.info('dot2tex called with: %s' % sys.argv)
     log.info('Program started in %s' % os.getcwd())
     

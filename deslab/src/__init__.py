@@ -36,10 +36,21 @@ Using
 #    Joao Carlos Basilio <basilio@poli.ufrj.br>
 #    BSD license.
 
-from deslab.src.automatadefs import *
+import sys as _sys
+
+from deslab.src.automata import algorithms, automaton as automatadefs, comparison, structure
+from deslab.src.automata.automaton import *
 from deslab.src.utilities import *
-from deslab.src.algorithms import *
+from deslab.src.automata.algorithms import *
 from deslab.src.exceptions import *
-from deslab.src.structure import *
-from deslab.src.comparison import *
+from deslab.src.automata.structure import *
+from deslab.src.automata.comparison import *
 from deslab.src.graphs import *
+
+# Resolve existing imports and keep the class identifiers used in saved objects.
+_sys.modules[f"{__name__}.automatadefs"] = automatadefs
+_sys.modules[f"{__name__}.algorithms"] = algorithms
+_sys.modules[f"{__name__}.comparison"] = comparison
+_sys.modules[f"{__name__}.structure"] = structure
+fsa.__module__ = f"{__name__}.automatadefs"
+compCount.__module__ = f"{__name__}.algorithms"

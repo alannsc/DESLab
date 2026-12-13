@@ -7,8 +7,8 @@
 import networkx as nx
 from deslab.src.def_const import *
 import copy
-from deslab.src.structure import *
-from deslab.src.algorithms import ac,trim,complement, union
+from .structure import *
+from .algorithms import ac,trim,complement, union
 import warnings
 
 

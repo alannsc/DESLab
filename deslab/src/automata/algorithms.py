@@ -7,11 +7,11 @@
 
 
 import networkx as nx
-from deslab.src.automatadefs import *
+from .automaton import *
 from deslab.src.def_const import *
 import copy
-from deslab.src.structure import *
-from deslab.graphics.drawing import graphic
+from .structure import *
+from deslab.src.graphics.drawing import graphic
 
 class compCount:
     """ This class is a counter for dump states created in some
@@ -28,7 +28,7 @@ class compCount:
 def dfs(H, source=None):
     """Produce edges in a depth-first-search starting at source.
     it is the base of many algorithms used in accesibility"""
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     if isinstance(H,fsa):
         G = H.Graph
     elif isinstance(H, nx.MultiDiGraph):
@@ -57,7 +57,7 @@ def dfs(H, source=None):
 def ac(automaton):
     """ This function calculates the accessible part
     of an automaton object. """     
-    from deslab.src.automatadefs import fsa, create_FSA_transdicts
+    from .automaton import fsa, create_FSA_transdicts
     auto = automaton.copy() 
     X0,X,Sigma,Xm = auto.X0,auto.X,auto.Sigma,auto.Xm     
     if (auto.empty==True)|(X0 == EMPTYSET):        
@@ -76,7 +76,7 @@ def ac(automaton):
 def coac(automaton):  
     """ This function calculates the coaccessible part
     of an automaton object. """  
-    from deslab.src.automatadefs import create_FSA_transdicts,fsa
+    from .automaton import create_FSA_transdicts,fsa
     auto=automaton.copy()
     X0,X,Sigma,Xm = auto.X0,auto.X,auto.Sigma,auto.Xm    
     if (auto.empty==True)  |  ( Xm == EMPTYSET):
@@ -105,7 +105,7 @@ def trim(automaton):
 def invproj(self,sigma):
     """ This function calculates  the inverse projection 
     of the automaton object G  """
-    from deslab.src.automatadefs import create_FSA_transdicts
+    from .automaton import create_FSA_transdicts
     
     if not self.Sigma <= set(sigma):
         raise invalidArgument("The list of events 'sigma' must contain all of the events of the input automaton")
@@ -196,7 +196,7 @@ def langdiff(self,other):
     draw(G1,G2,D)
     """   
     # imports from modules  
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     
     if self == fsa(): # case first automaton is empty
         return fsa()
@@ -226,7 +226,7 @@ def complement(self):
     Gc=complement(G1)
     draw(G1,Gc)
     """            
-    from deslab.src.automatadefs import create_FSA_transdicts    
+    from .automaton import create_FSA_transdicts
     # we create dump states with different labels 
     auto = self.copy()
     # we create a unique label for dump_state
@@ -263,7 +263,7 @@ def complete(self):
     as  automaton G passed as input argument.
     
     """            
-    from deslab.src.automatadefs import create_FSA_transdicts    
+    from .automaton import create_FSA_transdicts
     # we create dump states with different labels 
     auto = self.copy()
     X , Gamma, Sigma  = auto.X, auto.Gamma, auto.Sigma
@@ -301,7 +301,7 @@ def sigmakleeneclos(sigma,x0 ='s0',label = 's_0'):
     The name of the single state can be set with the argument
     x0.
     """    
-    from deslab.src.automatadefs import fsa    
+    from .automaton import fsa
     if isinstance(sigma,list):
         Sigma = frozenset(sigma)
     elif isinstance(sigma,set):
@@ -349,8 +349,8 @@ def union(self, other, dfa = True):
     
     """  
     # imports from modules  
-    from deslab.src.automatadefs import fsa
-    from deslab.src.comparison import isitempty,isitemptymarked  
+    from .automaton import fsa
+    from .comparison import isitempty,isitemptymarked
 
     # G1 marks an empty language and G2 does not
     if isitemptymarked(self) and not isitemptymarked(other):
@@ -400,7 +400,7 @@ def concatenation(self, other, dfa = True):
     C= concatenation(G1,G2)
     draw(G1,G2,C)
     """     
-    from deslab.src.automatadefs import fsa    
+    from .automaton import fsa
     # inner functions used in union operation   
     def rename(state_set,name):
         """This is a simple function for renaming the states
@@ -487,7 +487,7 @@ def observer(self, Sigma_o=UNDEFINED):
     of observable events is not provided, the function observer takes
     the set Sigobs of the input automaton as the set of observable
     events"""
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     # inner functions    
     def Gamma_obs(set): # Gamma observer calcularion                        
         active_events = EMPTYSET
@@ -570,7 +570,7 @@ def parallelnondet(self,other,simplify):
     to the parallel composition of the input automata.
     Specifically, parallelnondet assumes that the input
     automata (one or both of them) are non deterministic """
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     
     def pars(var):
         resp=()
@@ -729,7 +729,7 @@ def paralleldet(self,other,simplify):
     Specifically, paralleldet is optimized for deterministic
     automata and it produces an error if the user tries to
     use it with nondeterministic automata"""
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
 
     def pars(var):
         resp=()
@@ -878,7 +878,7 @@ def productnondet(self,other,simplify):
     to the product composition (intersection) of the input automata.
     Specifically, productnondet assumes that the input
     automata (one or both of them) are not deterministic """
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
 
     def pars(var):
         resp=()
@@ -920,8 +920,8 @@ def productnondet(self,other,simplify):
         return name                           
     # Main program 
     # easy names for inner variables
-    from deslab.src.comparison import isitempty
-    from deslab.src.automatadefs import fsa
+    from .comparison import isitempty
+    from .automaton import fsa
  
     # G1 marks an empty language and G2 does not
     if self.empty and not other.empty:
@@ -1027,7 +1027,7 @@ def productdet(self,other,simplify=True):
     Specifically, productdet is optimized for deterministic
     automata and it generates an error if the user tries to
     use it with nondeterministic automata"""    
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     def pars(var):
         resp=()
         for i in var:
@@ -1067,8 +1067,8 @@ def productdet(self,other,simplify=True):
     
     # Main program
     # easy names for inner variables
-    from deslab.src.comparison import isitempty
-    from deslab.src.automatadefs import fsa
+    from .comparison import isitempty
+    from .automaton import fsa
  
     # G1 marks an empty language and G2 does not
     if self.empty and not other.empty:
@@ -1182,8 +1182,8 @@ def parallel(self, other,simplify=True):
     state = (x1,x2,x3)
     
     """  
-    from deslab.src.comparison import isitempty
-    from deslab.src.automatadefs import fsa
+    from .comparison import isitempty
+    from .automaton import fsa
  
     # G1 marks an empty language and G2 does not
     if self.empty and not other.empty:
@@ -1238,8 +1238,8 @@ def product(self, other, simplify=True):
     draw(P2)
  
     """
-    from deslab.src.comparison import isitempty
-    from deslab.src.automatadefs import fsa 
+    from .comparison import isitempty
+    from .automaton import fsa
     # G1 marks an empty language and G2 does not
     if self.empty and not other.empty:
         return fsa()
@@ -1261,7 +1261,7 @@ def epsilonobserver(self):
     generated languages of the input automaton G over the alphabet
     Sigma - set([epsilon]). It returns the determinized automaton
     with the same languages as the input automaton"""
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     # drawing epsilon event from Sigma
     events_noneps = self.Sigma - EMPTYSTRINGSET
     # calculating observer

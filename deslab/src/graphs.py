@@ -5,7 +5,7 @@
 #    GNU license.
 import networkx as nx
 from networkx import MultiDiGraph, DiGraph
-from deslab.src.automatadefs import fsa
+from deslab.src.automata.automaton import fsa
 from deslab.src.exceptions import invalidArgument
 
 

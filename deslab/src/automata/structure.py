@@ -12,7 +12,7 @@ import pandas as pd
 from deslab.src.def_const import *
 import copy
 from deslab.src.exceptions import*
-from deslab.src.automatadefs import create_FSA_transdicts
+from .automaton import create_FSA_transdicts
 set = frozenset
 
 
@@ -205,7 +205,7 @@ def renamevents(self ,mapping):
     G2=renamevents(G1, map)
     """  
     
-    from deslab.src.automatadefs import create_FSA_transdicts
+    from .automaton import create_FSA_transdicts
     # we make a copy of input automaton
     auto = self.copy()
     # only dictionaries or lists are allowed
@@ -475,7 +475,7 @@ def addstate(self, x, marked = False):
 
 def deletestate(self, x):     
         
-    from deslab.src.automatadefs import fsa
+    from .automaton import fsa
     # we make a local copy of input automaton
     auto=self.copy()      
     if x not in self.X:

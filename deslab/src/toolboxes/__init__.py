@@ -36,6 +36,11 @@ Using
 #    Joao Carlos Basilio <basilio@poli.ufrj.br>
 #    BSD license.
 
-from deslab.graphics.drawing import *
-
-
+from deslab.src.toolboxes.diagnosis import *
+from deslab.src.toolboxes.supervisory import *
+#from deslab.src.toolboxes.supervisory import *
+from deslab.src.toolboxes.opacity_verifier import *
+from deslab.src.toolboxes.opacity_enforcement import *
+from deslab.src.toolboxes.ti_functions import *
+from deslab.src.toolboxes.ti_diagnosis import *
+from deslab.src.toolboxes.ti_opacity_verifier import *
