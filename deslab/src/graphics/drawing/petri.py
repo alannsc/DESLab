@@ -2,18 +2,21 @@
 
 import json
 import re
+from pathlib import Path
 from subprocess import CalledProcessError, PIPE, check_output
 from unicodedata import normalize
 
 import pydot
 
-from deslab.graphics.config import FIGURE_STYLE, NATIVE_DRAW_MODE, get_draw_mode
-from deslab.graphics.drawing import MAX_AUTOMATON_DRAW_STATES, draw
-from deslab.graphics.working.dot2tex_deslab import escape_texchars
-from deslab.src.automatadefs import fsa
+from deslab.src.graphics.config import FIGURE_STYLE, NATIVE_DRAW_MODE, get_draw_mode
+from deslab.src.graphics.working.dot2tex_deslab import escape_texchars
 from deslab.src.def_const import epsilon
 from deslab.src.exceptions import deslabError
-from deslab.src.petri_analysis import OMEGA
+
+from deslab.src.petri.constants import OMEGA
+from deslab.src.petri.validation import ensure_marking
+
+from . import common, draw
 
 
 try:
@@ -79,9 +82,12 @@ def _format_marking_edge_label(name):
 
 def draw_marking_structure(net, graph, name, *, output, show):
     """Render an exploration as an fsa using transition and occurrence identities."""
-    if len(graph) > MAX_AUTOMATON_DRAW_STATES:
+    # The automaton class also imports drawing options from this package.
+    from deslab.src.automata.automaton import fsa
+
+    if len(graph) > common.MAX_AUTOMATON_DRAW_STATES:
         raise ValueError(f"{name} has {len(graph)} nodes; draw supports at most "
-                         f"{MAX_AUTOMATON_DRAW_STATES} states")
+                         f"{common.MAX_AUTOMATON_DRAW_STATES} states")
     is_tree = "root" in graph.graph
     root = graph.graph["root"] if is_tree else net.initial_marking
     states = {node: f"s{index}" for index, node in enumerate(graph)}
@@ -321,3 +327,19 @@ def petri_document(net, marking, workspace):
 \usebox0
 \end{frame}
 \end{document}"""
+
+
+def write_petri_document(net, marking, save_file):
+    """Validate the marking and write the LaTeX document for one net."""
+    common.fig_counter = 1
+    if marking is None:
+        marking = net.initial_marking
+    else:
+        marking = ensure_marking(marking, net.places, net.capacities, "marking")
+
+    workspace = Path(common.dir_path[common.WORKING])
+    document = petri_document(net, marking, workspace)
+    (workspace / common.TEXPAGEOUT).write_text(document, encoding="utf-8")
+    if save_file:
+        Path("Figure.tex").write_text(document, encoding="utf-8")
+    return common.TEXPAGEOUT

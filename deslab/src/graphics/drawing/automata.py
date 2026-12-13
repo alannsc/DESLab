@@ -1,31 +1,27 @@
-"""drawing methods"""
+"""Render automata as DOT and assemble their LaTeX documents."""
 #    Copyright (C) 2011-2012 by
 #    Leonardo Bermeo <lbermeoc@unal.edu.co>
 #    Joao Carlos Basilio <basilio@poli.ufrj.br>
 #    GNU license.
 
-#import  deslab
-import subprocess
-from deslab.src import validation as _validation
-from deslab.src.exceptions import deslabError
-from deslab.src.def_const import *
-import networkx as nx
+import os
 import re
-from subprocess import call, check_call, check_output, CalledProcessError
-import os, sys
-import inspect
+import subprocess
 from pathlib import Path
-import shutil
-import tempfile
-from deslab.graphics.config import (
-    DEFAULT_DRAW_MODE as _DEFAULT_DRAW_MODE,
-    FIGURE_STYLE as _FIGURE_STYLE,
-    NATIVE_DRAW_MODE as _NATIVE_DRAW_MODE,
-    _render_lock, get_draw_mode, use_native_draw, use_default_draw,
+from subprocess import CalledProcessError, check_output
+
+import networkx as nx
+
+from deslab.src.graphics.config import (
+    FIGURE_STYLE as _FIGURE_STYLE, NATIVE_DRAW_MODE as _NATIVE_DRAW_MODE, get_draw_mode,
 )
-from deslab.graphics.portable_tex import compile_pdf as _compile_portable_pdf
-from deslab.graphics.working.dot2tex_deslab import convert_graph as latex_code
-import warnings
+from deslab.src.graphics.working.dot2tex_deslab import convert_graph as latex_code
+from deslab.src.def_const import set
+from deslab.src.exceptions import deslabError, invalidLabel
+
+from . import common
+from .common import MAX_AUTOMATON_DRAW_STATES, TEXPAGEOUT, WORKING
+
 
 # Native rendering and older Python versions do not require this dependency.
 try:
@@ -33,21 +29,11 @@ try:
 except ImportError:
     _portable_graphviz = None
 
-VIEWERS             = {'evince':'evince', 'acrobat reader':'acroread'}
-VIEWER              = VIEWERS['evince']
 DOTINTERFACE        =  'DotInterfaceFile.dot' 
 BEAMERPREAMBLE      =  'BeamerPreamble.tex'
 PAGEPREAMBLE        =  'PagePreamble.tex'
 FIGUREPREAMBLE      =  'FigurePreamble.tex'
-TEXPAGEOUT          =  'TexOutput.tex'
-WORKING             =  'working'
-OUTPUT              =  'output'
-TEXFILES            =  'texfiles'
-MAX_AUTOMATON_DRAW_STATES = 100
 patternDim =re.compile(r'\\node \(\w\d+\) at \((?P<coordX>\d+\.?\d*)pt,(?P<coordY>\d+\.?\d*)pt\)')
-dir_path = {WORKING:'', OUTPUT:'',TEXFILES:''}
-_draw_lock = _render_lock
-_helper_workspace = None
 
 
 # CLASS for graphic options
@@ -449,11 +435,6 @@ PREAMBLE_DIC = {'beamer': BEAMER_TEMPLATE,
                 _FIGURE_STYLE: FIGURE_TEMPLATE,
                 'figurecolor': FIGURE_TEMPLATE}
 
-global fig_counter, window_counter 
-fig_counter = 1
-window_counter = 0
-
-
 
 def create_digraph(self) :
     """ This function creates a digraph containing a map
@@ -605,20 +586,6 @@ def create_digraph(self) :
 ##    return nxDigraph
 
 
-
-
-def setupdir(workspace=None):
-    """Create writable drawing directories outside the installed package."""
-    global _helper_workspace
-    if workspace is None:
-        if _helper_workspace is None:
-            _helper_workspace = tempfile.TemporaryDirectory(prefix='deslab-helpers-')
-        workspace = _helper_workspace.name
-    for key in (WORKING, OUTPUT, TEXFILES):
-        directory = Path(workspace).resolve() / key
-        directory.mkdir(parents=True, exist_ok=True)
-        dir_path[key] = str(directory)
-
 def adjust_label_dot(filename):
     with open(filename, 'r') as file:
         lines = file.readlines()
@@ -637,7 +604,7 @@ def auto2dot(automaton):
     of the input automaton
     """
     digraph_aut = create_digraph(automaton)
-    name_dotfile = os.path.join(dir_path[WORKING], DOTINTERFACE)     
+    name_dotfile = os.path.join(common.dir_path[WORKING], DOTINTERFACE)
     #nx.write_dot(digraph_aut, name_dotfile)
     nx.drawing.nx_pydot.write_dot(digraph_aut, name_dotfile)
     file_obj  = open(name_dotfile)
@@ -705,7 +672,7 @@ def automaton2tikfig(automaton):
     for x_m in automaton.Xm :
         preamble += '\t'+graph._node[x_m]['label']+' '+'[style="state,accepting"];\n'     
     auto_dotfile = dot_init[0:11] + preamble + dot_init[11:]# texcommands
-    file = os.path.join(dir_path[WORKING], DOTINTERFACE)      
+    file = os.path.join(common.dir_path[WORKING], DOTINTERFACE)
     fileObj = open(file, 'w')
     fileObj.write(auto_dotfile)
     fileObj.close()
@@ -713,7 +680,7 @@ def automaton2tikfig(automaton):
     if get_draw_mode() == _NATIVE_DRAW_MODE:
         command = [program, '-Txdot', file]
         try:
-            xdot = check_output(command, cwd=dir_path[WORKING], stderr=subprocess.PIPE)
+            xdot = check_output(command, cwd=common.dir_path[WORKING], stderr=subprocess.PIPE)
         except FileNotFoundError as error:
             raise deslabError('Graphviz was not found. Check the native installation on PATH.') from error
         except CalledProcessError as error:
@@ -737,31 +704,11 @@ def automaton2tikfig(automaton):
     return fig_texcode
 
     
-def tex2pdf(tex_filename) :    
-    global window_counter
-    window_counter += 1    
-    pdf_outputname = 'Figure-'+str(window_counter)+str(fig_counter)
-    if get_draw_mode() == _DEFAULT_DRAW_MODE:
-        _compile_portable_pdf(Path(dir_path[WORKING]) / tex_filename,
-                              Path(dir_path[OUTPUT]) / (pdf_outputname + '.pdf'))
-        return pdf_outputname + '.pdf'
-    command = ['pdflatex', '-interaction=batchmode', '-halt-on-error', '-no-shell-escape',
-               '-output-directory', dir_path[OUTPUT], '-jobname', pdf_outputname, tex_filename]
-    try:
-        check_call(command, cwd=dir_path[WORKING])
-    except FileNotFoundError as error:
-        raise deslabError('pdflatex was not found. A LaTeX distribution is required for PDF export.') from error
-    except CalledProcessError as error:
-        log_file = Path(dir_path[OUTPUT]) / (pdf_outputname + '.log')
-        details = log_file.read_text(errors='replace')[-2500:] if log_file.exists() else ''
-        raise deslabError('PDF generation failed. Check pdflatex and the required LaTeX packages.\n' + details) from error
-    return pdf_outputname+'.pdf'
-     
-    
-   
+
+
 def automaton2page(automaton, style):     
     # fsa imports graphic from this module, so defer this import to avoid a cycle.
-    from deslab.src.automatadefs import fsa   
+    from deslab.src.automata.automaton import fsa
    
     graphic = automaton.graphic
         
@@ -796,8 +743,8 @@ line width =0.075pt}}
 \resizebox{%s}{!}{
 \begin{tikzpicture}
 """ % ('uobsg', initpos, 'yellow!60', 'green!30!black',
-         strLineColor, strFillColor,   state_ly, str(window_counter),
-         str(fig_counter), automaton.name, size)
+         strLineColor, strFillColor,   state_ly, str(common.window_counter),
+         str(common.fig_counter), automaton.name, size)
        
         figure_texcode = init_tex + tikz_code +'\\end{tikzpicture}} \n \\end{center} \n \\end{frame}'
         
@@ -848,7 +795,7 @@ line width =0.075pt }}
 
 def write_texfile(TexString,TexfileOut):
     TexComplete = TexString+r'\end{document}'
-    Texpresfile = os.path.join(dir_path[WORKING], TexfileOut)      
+    Texpresfile = os.path.join(common.dir_path[WORKING], TexfileOut)
     fileObj = open(Texpresfile, 'w')
     fileObj.write(TexComplete)
     fileObj.close()
@@ -862,92 +809,11 @@ def write_texfile_here(TexString):
     fileObj.write(TexComplete)
     fileObj.close()
 
-def openviewer(filepdf):         
-    # absolute path of the output of the pdf
-    filepath = os.path.join(dir_path[OUTPUT], filepdf)         
-    if sys.platform.startswith('darwin'): # mac system
-        call(('open', filepath))
-    elif os.name == 'nt': # Windows system
-        os.startfile(filepath)        
-    elif os.name == 'posix': # Linux    
-        try:
-            subprocess.Popen(['xdg-open', filepath], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError as error:
-            raise deslabError('Could not open the PDF viewer. Use draw(..., show=False) to export only.') from error
-    return  
-        
 
-
-
-      
-def draw(*automatavars, save_file=False, output=None, show=True, marking=None):
-    """Export an automaton or Petri net PDF, optionally opening the viewer.
-
-    For a single Petri net, ``marking`` gives token counts in place order and
-    must respect the declared capacities. If omitted, the drawing uses the
-    initial marking, or shows the structure without tokens when none was set.
-
-    ``output`` selects the PDF destination; by default it is saved in the current
-    directory. ``show=False`` supports notebooks, CI and machines without a GUI.
-    Portable Graphviz and TeX are the default, installed with DESlab. Call
-    ``use_native_draw()`` once to use installed Graphviz and pdfLaTeX instead.
-    ``use_default_draw()`` selects the portable engines again.
-    """
-    if not automatavars:
-        raise deslabError('Pass at least one automaton to draw')
-    # PetriNet's drawing adapter imports draw from this module.
-    from deslab.src.petri import PetriNet
-
-    petri = isinstance(automatavars[0], PetriNet)
-    if petri and len(automatavars) != 1:
-        raise TypeError('Draw one Petri net at a time')
-    if marking is not None and not petri:
-        raise TypeError('marking is only available when drawing a Petri net')
-    # The legacy converter and figure counters are shared; serialize draw calls
-    # while isolating every invocation's temporary files and restoring helpers.
-    with _draw_lock, tempfile.TemporaryDirectory(prefix='deslab-draw-') as workspace:
-        previous_paths = dir_path.copy()
-        try:
-            setupdir(workspace)
-            if petri:
-                pdf_name = _draw_petri(automatavars[0], marking, save_file)
-            else:
-                pdf_name = _draw_document(automatavars, save_file)
-            destination = Path(output) if output is not None else Path.cwd() / pdf_name
-            destination = destination.expanduser().resolve()
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            source = Path(dir_path[OUTPUT]) / pdf_name
-            if source.resolve() != destination:
-                shutil.copy2(source, destination)
-            if show:
-                openviewer(str(destination))
-            return str(destination)
-        finally:
-            dir_path.clear()
-            dir_path.update(previous_paths)
-
-
-def _draw_petri(net, marking, save_file):
-    from deslab.graphics.petri_drawing import petri_document
-
-    global fig_counter
-    fig_counter = 1
-    if marking is None:
-        marking = net.initial_marking
-    else:
-        marking = _validation.ensure_marking(marking, net.places, net.capacities, "marking")
-    document = petri_document(net, marking, dir_path[WORKING])
-    tex_file = Path(dir_path[WORKING]) / TEXPAGEOUT
-    tex_file.write_text(document, encoding="utf-8")
-    if save_file:
-        Path("Figure.tex").write_text(document, encoding="utf-8")
-    return tex2pdf(TEXPAGEOUT)
-
-
-def _draw_document(automatavars, save_file):
+def write_automata_document(automatavars, save_file):
+    """Write the LaTeX document for the requested automata and style."""
     # fsa imports graphic from this module, so defer this import to avoid a cycle.
-    from deslab.src.automatadefs import fsa
-    global fig_counter 
+    from deslab.src.automata.automaton import fsa
     
     # the last argument is an fsa then we use the default style
     if isinstance(automatavars[-1], fsa):          
@@ -975,7 +841,7 @@ def _draw_document(automatavars, save_file):
         preamble_tex = PREAMBLE_DIC['beamer']
         style = 'beamer'
    
-    fig_counter = 0 
+    common.fig_counter = 0
     # we generate the latex code for every automata passed to draw function 
     for automaton in AutomataList: 
         #in the case of a large automata we avoid rendering
@@ -984,16 +850,8 @@ def _draw_document(automatavars, save_file):
             #continue
         else:
             preamble_tex += automaton2page(automaton, style)
-        fig_counter += 1
+        common.fig_counter += 1
     write_texfile(preamble_tex,TEXPAGEOUT)
     if save_file:
         write_texfile_here(preamble_tex)
-    page_pdf = tex2pdf(TEXPAGEOUT)    
-    return page_pdf
-
-
-
-
-
-
-
+    return TEXPAGEOUT

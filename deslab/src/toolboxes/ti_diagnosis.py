@@ -5,7 +5,7 @@
 
 from deslab import *
 import portion as P
-from deslab.toolboxes.ti_functions import *
+from deslab.src.toolboxes.ti_functions import *
 
 syms('N Y')
 

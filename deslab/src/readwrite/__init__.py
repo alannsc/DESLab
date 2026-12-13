@@ -36,5 +36,5 @@ Using
 #    Joao Carlos Basilio <basilio@poli.ufrj.br>
 #    BSD license.
 
-from deslab.readwrite.inputoutput import *
+from deslab.src.readwrite.inputoutput import *
 

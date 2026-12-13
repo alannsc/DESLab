@@ -9,7 +9,7 @@ import copy
 from deslab.src import symbols
 from deslab.src import validation as _validation
 from deslab.src.def_const import *
-from deslab.graphics.drawing import graphic
+from deslab.src.graphics.drawing import graphic
 
 __author__ = """\n""".join(['Leonardo Bermeo (lbermeoc@unal.edu.co)',
                             'Joao Carlos Basilio (basilio@poli.ufrj.br)'])
@@ -197,7 +197,7 @@ class fsa:
         G2=G.deletetransition([x7,e,x7])
         draw(G,G2)    
         """         
-        from deslab.src.structure import deletetransition
+        from .structure import deletetransition
         auto = deletetransition(self, trans)
         return auto
     
@@ -230,7 +230,7 @@ class fsa:
         # or alternatively:
         G1 = addtransition(G,[x1,b,x2])
         """
-        from deslab.src.structure import addtransition
+        from .structure import addtransition
         auto = addtransition(self, trans)
         return auto
     
@@ -261,7 +261,7 @@ class fsa:
         G11= G1.addevents(e)
         print G11.Sigma
         """
-        from deslab.src.structure import addevent
+        from .structure import addevent
         auto = addevent(self, sigma)
         return auto
         
@@ -285,7 +285,7 @@ class fsa:
         draw(G,G1)     
         """
         
-        from deslab.src.structure import deletevent
+        from .structure import deletevent
         return deletevent(self, sigma)
        
     def addstate(self, x, marked=False):
@@ -310,11 +310,11 @@ class fsa:
         draw(G1,G2)
             
         """
-        from deslab.src.structure import addstate        
+        from .structure import addstate
         return addstate(self, x, marked)
     
     def deletestate(self, x):
-        from deslab.src.structure import deletestate        
+        from .structure import deletestate
         return deletestate(self, x)
     
 
@@ -339,7 +339,7 @@ class fsa:
         draw(G1,Gr)
         
         """   
-        from deslab.src.structure import renametransition        
+        from .structure import renametransition
         return renametransition(self, trans) 
     
     
@@ -361,7 +361,7 @@ class fsa:
         draw(G1,Gsl)    
         """  
         
-        from deslab.src.structure import addselfloop        
+        from .structure import addselfloop
         return addselfloop(self, x, e)     
 
 
@@ -384,7 +384,7 @@ class fsa:
         T = G1.transitions(G1)
         print T 
         """      
-        from deslab.src.structure import transitions        
+        from .structure import transitions
         return transitions(self)
     
     def transitions_iter(self):        
@@ -407,7 +407,7 @@ class fsa:
             print i
  
         """      
-        from deslab.src.structure import transitions_iter        
+        from .structure import transitions_iter
         return transitions_iter(self)
 
 
@@ -578,6 +578,9 @@ class fsa:
         Each marked state in ``Xm`` contributes a marking to Xₘ with one token
         in the place for that state.
         """
+        # PetriNet's drawing adapter uses fsa to draw marking structures.
+        from deslab.src.petri import PetriNet
+
         if not isinstance(self, fsa):
             raise TypeError(f"to_petri_net expects a finite automaton (fsa), got {type(self).__name__}")
         if self.empty:
@@ -636,7 +639,7 @@ class fsa:
         )
 
     def renamevents(self,mapping):
-        from deslab.src.structure import renamevents
+        from .structure import renamevents
         return renamevents(self,mapping)
     
     def renamestates(self, mapping):
@@ -645,7 +648,7 @@ class fsa:
         The input mapin is a list of pair of the form
         mapping = [(oldstate1,newstate1),(oldstate2,newstate2)...]    
         """
-        from deslab.src.structure import renamestates
+        from .structure import renamestates
         return renamestates(self,mapping)
 
     """
@@ -686,7 +689,7 @@ class fsa:
         P = H2&H1
         draw(P)
         """
-        from deslab.src.algorithms import product
+        from .algorithms import product
         prod = product(self,other)
         return prod
     
@@ -717,7 +720,7 @@ class fsa:
         U= G1+G2
         draw(G1,G2,U)        
         """    
-        from deslab.src.algorithms import union
+        from .algorithms import union
         unionaut = union(self,other)
         return unionaut
     
@@ -748,7 +751,7 @@ class fsa:
         U= G1|G2
         draw(G1,G2,U)        
         """    
-        from deslab.src.algorithms import union
+        from .algorithms import union
         unionaut = union(self,other)
         return unionaut
        
@@ -779,7 +782,7 @@ class fsa:
         P = H1//H2
         draw(P)
         """  
-        from deslab.src.algorithms import parallel
+        from .algorithms import parallel
         par = parallel(self, other)
         return par
     
@@ -808,7 +811,7 @@ class fsa:
         draw(G1,G2,C)
         """     
         
-        from deslab.src.algorithms import concatenation
+        from .algorithms import concatenation
         concat = concatenation(self, other)
         return concat
         
@@ -837,7 +840,7 @@ class fsa:
         draw(G1,G2,C)
         """     
         
-        from deslab.src.algorithms import langquotient
+        from .algorithms import langquotient
         quotient = langquotient(self, other)
         return quotient
     
@@ -859,7 +862,7 @@ class fsa:
         Gc=complement(G1)
         draw(G1,Gc)
         """
-        from deslab.src.algorithms import complement      
+        from .algorithms import complement
         comp = complement(self)
         return comp
     
@@ -888,7 +891,7 @@ class fsa:
         D= G2-G1
         draw(G1,G2,D)
         """    
-        from deslab.src.algorithms import langdiff
+        from .algorithms import langdiff
         auto = langdiff(self,other)
         return auto
     
@@ -918,7 +921,7 @@ class fsa:
         print G1<=G2
         draw(G1,G2)
         """  
-        from deslab.src.comparison import issublanguage
+        from .comparison import issublanguage
         test_inclusion = issublanguage(self,other) 
         return test_inclusion 
     
@@ -945,18 +948,18 @@ class fsa:
         G2 = fsa(X,Sigma2,T2,X0,Xm2,table,name='$G_2$')
         print G1>=G2
         """      
-        from deslab.src.comparison import issublanguage
+        from .comparison import issublanguage
         test_inclusion = issublanguage(other,self) 
         return test_inclusion 
     
   
     def __eq__(self,other):
-        from deslab.src.comparison import are_automataequal
+        from .comparison import are_automataequal
         test_equal = are_automataequal(self,other)
         return test_equal
     
     def __ne__(self, other):
-        from deslab.src.comparison import are_automataequal
+        from .comparison import are_automataequal
         test_equal = are_automataequal(self,other)
         return not test_equal  
    
@@ -1091,8 +1094,3 @@ def create_table(X, Sigma, table):
         raise invalidArgument('table must be a list of tuples or a dictionary')
     sym_dict.update({epsilon:r'\varepsilon'})        
     return sym_dict   
-
-
-# PetriNet's drawing adapter imports fsa, so load PetriNet after defining fsa.
-from deslab.src.petri import PetriNet
-

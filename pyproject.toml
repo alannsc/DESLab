@@ -34,4 +34,4 @@ namespaces = false
 version = {attr = "deslab.version.__version__"}
 
 [tool.setuptools.package-data]
-"deslab.graphics" = ["_tex_assets/*"]
+"deslab.src.graphics" = ["_tex_assets/*"]
